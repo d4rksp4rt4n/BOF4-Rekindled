@@ -41,6 +41,11 @@ Fixes
     BOF4_reverb.ini next to BOF4.exe:
         [reverb]
         wet=100        ; percent of the PS1 level (0 = off)
+  - PlayStation sound effect volumes (experimental): off by default. Many sound effects play
+    a quiet second voice under the main one, such as the lower note of the menu confirm. The
+    PC port plays these quiet voices far too loud, and (by setting the volume on the wrong sound
+    buffer) gives the main voice the same level. This plays every voice of an effect at its
+    PS1 volume (distance-faded sounds in the field keep the PC's levels).
 
 Always on
   - Fast-forward: Home switches the game speed between 1x, 2x, 3x and 4x while playing

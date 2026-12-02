@@ -36,6 +36,11 @@ OPTIONS = [  # group, id, label, description, on/off by default[, choices "id=la
     (FIXES, "reverb", "PlayStation reverb",
      "Adds back the reverb the PS1's sound chip put on the music. The PC recordings are dry. Strength adjustable "
      "in BOF4_reverb.ini.", "on"),
+    (FIXES, "sfx", "PlayStation sound effect volumes (experimental)",
+     "Many sound effects play a quiet second voice under the main one, such as the lower note of the menu confirm. "
+     "The PC port plays both at the same level, the quiet voice's, made louder (-14 dB instead of -22 dB); this "
+     "plays every voice of an effect at its PS1 volume.",
+     "off"),
     (MORE, "fps60", "60 fps",
      "Draws an in-between frame for each of the game's 30 frames per second, so camera and characters move "
      "smoothly. Scroll Lock turns it off and on while playing.", "off"),

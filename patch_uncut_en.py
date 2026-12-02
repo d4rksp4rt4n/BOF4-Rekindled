@@ -16,7 +16,7 @@
 #               e) Scias learns Identify; its element names become icons (identify_icons.py: INIT.DAT font,
 #                  AB000_00/BTLEND labels, glyph metrics in the exe).
 #               Dengeki Store text (AREAD068/AREAS052) = US PS1 English; missing chunks from the JP GOG release.
-import base64, os, shutil, struct, sys, zlib
+import base64, math, os, shutil, struct, sys, zlib
 import identify_icons
 
 GAME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -855,8 +855,51 @@ def blend_code():
     labels = {}
     return asm(BLEND, prog, labels), labels
 
+# PS1 sound effect volumes. A PS1 effect plays one sample on two voices, usually a main voice and a quiet (often
+# detuned, reverb-sent) copy. The port stores each voice's PS1 volume v (0-127) as the byte 64 + v/2 and plays it
+# linear in decibels over 30 dB (0x40F900: -30 dB + 30 dB * byte/127), so quiet voices come out far too loud: v 10
+# (-22 dB on the PS1) plays at -14 dB, the menu confirm's lower note among them.
+# Worse, the port sets a voice's volume on its sample's first buffer (0x40F900) before the play routine (0x40F730)
+# picks the buffer that plays it: the first one of the sample's chain of duplicates that isn't playing. An effect's
+# two voices mostly share a sample, so the second voice's volume lands on the first buffer, already playing the main
+# voice, and the second voice plays on a duplicate with whatever volume that had (a copy of the first buffer's): both
+# at the second voice's level.
+# Here the effect start turns the byte back into v, adds the effect's own offset (record byte 6, a copy of the PS1
+# table), scales by the effect master volume (0-127) and leaves v * master in SFX_VOL instead of setting a volume;
+# the play routine, after setting the frequency of the buffer it picked, sets that buffer's volume to
+# 20*log10(v * master / 127^2) dB and clears SFX_VOL. Positional (distance) updates and the other caller of the play
+# routine keep the port's behaviour.
+SFX_SITE = 0x66D33C                # add ecx,eax; imul ecx,edx; ecx /= 127; push ecx; push edi; call 0x40F900
+SFX_ORIG = H("03c80fafcab811080402f7e12bcad1e903cac1e906" "5157e8a825daff")
+SFX_POP = 0x66D36D                 # add esp, 0x14 (two arguments fewer now)
+PLAY_SITE = 0x40F7EE               # mov eax,[esi+4]; test eax,eax (esi: the picked buffer, frequency just set)
+SFX_DATA = 0x40F724                # 12 bytes of nop padding: [v * master][2000 log10(2) f32][2000 log10(127^2) i32]
+SFX_VOL = SFX_DATA
+SFX = 0x6A7502                     # 46 bytes of int3 padding between two functions
+SFX_TAIL = 0x40F372                # 14 bytes of nop padding
+
+def sfx_patches():
+    """[(va, original bytes, new bytes)]"""
+    a32 = lambda v: struct.pack("<I", v)
+    site = H("8d4c4880" "85c9" "7902" "31c9" "0fafca")    # ecx = 2 * byte + offset - 128 (v), at least 0; ecx *= master
+    site += H("83f901" "83d100") + H("890d") + a32(SFX_VOL)    # 0 -> 1 (-84 dB); mov [SFX_VOL], ecx
+    site += b"\x90" * (len(SFX_ORIG) - len(site))
+    data = a32(0) + struct.pack("<f", 2000 * math.log10(2)) + struct.pack("<i", round(2000 * math.log10(127 ** 2)))
+    tail = H("8b0e" "51" "8b11" "ff523c")                 # SetVolume(buffer, [esp])
+    tail += H("8b4604" "85c0" "c3")                       # as the play routine: mov eax,[esi+4]; test eax,eax
+    head = [H("31c0" "8705") + a32(SFX_VOL), H("85c0"),   # eax = v * master, SFX_VOL = 0; none: as before
+            ("jcc", 0x84, SFX_TAIL + 8),
+            H("50" "d905") + a32(SFX_DATA + 4),           # push it; fld 2000 log10(2)
+            H("db0424" "d9f1"),                           # fild [esp]; fyl2x: 2000 log10(v * master)
+            H("da25") + a32(SFX_DATA + 8), H("db1c24"),   # fisub 2000 log10(127^2); fistp [esp]: hundredths of dB
+            ("j32", 0xE9, SFX_TAIL)]
+    head = asm(SFX, head, {})
+    return [(SFX_SITE, SFX_ORIG, site), (SFX_POP, H("83c414"), H("83c40c")),
+            (PLAY_SITE, H("8b460485c0"), b"\xe8" + rel(PLAY_SITE + 5, SFX)),
+            (SFX_DATA, b"\x90" * 12, data), (SFX, b"\xcc" * len(head), head), (SFX_TAIL, b"\x90" * len(tail), tail)]
+
 EXE_PARTS = ("uncut", "dengeki", "stutter", "reverb", "loops", "identify", "fps60", "wobble", "sprites", "widescreen",
-             "startback", "blend", "ffwd", "xbox", "ps")
+             "startback", "blend", "ffwd", "xbox", "ps", "sfx")
 
 def patch_exe(d, parts=EXE_PARTS):
     d = bytearray(d)
@@ -918,6 +961,12 @@ def patch_exe(d, parts=EXE_PARTS):
         d[fo(BLEND):fo(BLEND) + len(bl)] = bl
         d[fo(table2):fo(table2) + 4] = struct.pack("<I", bll["split"])
         d[fo(BLEND_SITE):fo(BLEND_SITE) + 5] = b"\xe9" + rel(BLEND_SITE + 5, bll["state"])
+    sfx = sfx_patches()
+    for va, orig, new in sfx:
+        assert len(orig) == len(new) and d[fo(va):fo(va) + len(orig)] == orig, f"unexpected code at {va:#x}"
+    if "sfx" in parts:
+        for va, orig, new in sfx: d[fo(va):fo(va) + len(new)] = new
+        make_text_writable(d)                              # SFX_VOL lives in the code
     wc, otz, span, movie, rect = window_code()
     assert WIDE_WINDOW >= SPR + len(spr_code()[0]) and WIDE_WINDOW + len(wc) <= 0x6A8000
     assert d[fo(SPAN_SITE):fo(SPAN_SITE) + len(SPAN_LOAD)] == SPAN_LOAD, f"unexpected code at {SPAN_SITE:#x}"
@@ -995,9 +1044,9 @@ def patch_exe(d, parts=EXE_PARTS):
             d[fo(ICON_SET)] |= bit
             d[fo(ICON_SITE):fo(ICON_SITE) + 10] = b"\xe8" + rel(ICON_SITE + 5, il["keypad"]) + b"\x90" * 5
     if "startback" in parts:
-        for a, code in ((PAD, pc), (PAGE, pc2), (FRAME, pc3)):
-            assert d[fo(a):fo(a) + len(code)] == bytes(len(code)), "Start/Back cave not free"
-            d[fo(a):fo(a) + len(code)] = code
+        for a, stub in ((PAD, pc), (PAGE, pc2), (FRAME, pc3)):
+            assert d[fo(a):fo(a) + len(stub)] == bytes(len(stub)), "Start/Back cave not free"
+            d[fo(a):fo(a) + len(stub)] = stub
         for site, orig, name, n in pad_sites:              # call stub, nop the rest (the joy cmp's jl stays)
             d[fo(site):fo(site) + n] = b"\xe8" + rel(site + 5, pl[name]) + b"\x90" * (n - 5)
         d[pd:pd + 24] = PAD_DEFAULTS_NEW
