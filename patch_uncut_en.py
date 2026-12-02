@@ -18,6 +18,7 @@
 #               Dengeki Store text (AREAD068/AREAS052) = US PS1 English; missing chunks from the JP GOG release.
 import base64, math, os, shutil, struct, sys, zlib
 import identify_icons
+import sfx_pans as S
 
 GAME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DAT, EN = os.path.join(GAME, "DAT"), os.path.join(GAME, "DAT_backup")
@@ -171,7 +172,8 @@ def patch_bgm(d, part, mp3):
 
 # ---------------------------------------------------------------- BOF4.exe
 TEXT_VA, TEXT_RAW = 0x401000, 0x1200
-def fo(va): return va - TEXT_VA + TEXT_RAW
+RDATA_VA, RDATA_RAW = 0x8BE000, 0x2A8200
+def fo(va): return va - RDATA_VA + RDATA_RAW if RDATA_VA <= va < RDATA_VA + 0x16000 else va - TEXT_VA + TEXT_RAW
 
 SITE, RET = 0x454063, 0x4540EE      # "jne <return>" after the flag 0x1b/0x1c checks in the AREAD145 setup
 CAVE = 0x6A7800                     # unused zero padding at the end of .text
@@ -252,12 +254,12 @@ def redirect_code():
         struct.pack_into("<i", c, pos, store - (REDIR + pos + 4))
     return bytes(c), hook
 
-def make_text_writable(d):
+def make_text_writable(d, name=b".text", flags=0x80000000):
     # script inserts now live in .text; the interpreter may write to script memory like it can in .data
     pe = struct.unpack_from("<I", d, 0x3C)[0]
     sec = pe + 24 + struct.unpack_from("<H", d, pe + 20)[0]
-    assert d[sec:sec + 5] == b".text"
-    struct.pack_into("<I", d, sec + 36, struct.unpack_from("<I", d, sec + 36)[0] | 0x80000000)
+    sec += 40 * next(i for i in range(struct.unpack_from("<H", d, pe + 6)[0]) if d[sec + 40 * i:sec + 40 * i + 8].rstrip(b"\0") == name)
+    struct.pack_into("<I", d, sec + 36, struct.unpack_from("<I", d, sec + 36)[0] | flags)
 
 # Stutter fix: every frame the game black-fills its draw surface with a DirectDraw colour-fill Blt
 # (0x40ABA1). GOG's ddraw.dll does that by reading the whole surface back from the GPU, which makes
@@ -870,14 +872,23 @@ def blend_code():
 # 20*log10(v * master / 127^2) dB and clears SFX_VOL. Voices of volume 0 (byte 64, 386 voices; the PS1 driver's
 # handling of them is unknown) keep the port's -15 dB. Positional effects (slot flag 0x80: the port sets their
 # volume every frame from the distance) and the other caller of the play routine keep the port's behaviour.
-SFX_SITE = 0x66D33C                # add ecx,eax; imul ecx,edx; ecx /= 127; push ecx; push edi; call 0x40F900
+# Stereo: the PS1 gives each voice a pan (its VAB tone's); the port drops it and centres every effect (0x40F960 right
+# after the play routine, again on the sample's first buffer). Many effects play one sample twice, hard left and
+# hard right at slightly different pitches, so the PS1 sound is wide or moves across (the enemy death swoosh drifts
+# left); the port's is flat. Record byte 7 (unused by the port) now points into PAN_STR (sfx_pans.py, made by
+# sfx_pans_make.py from the PS1 disc's banks), and the play routine also sets the picked buffer's pan from it: the
+# record and the voice come from the effect start's stack (return address checked). The port's centring is skipped.
+SFX_SITE = 0x66D33C               # add ecx,eax; imul ecx,edx; ecx /= 127; push ecx; push edi; call 0x40F900
 SFX_ORIG = H("03c80fafcab811080402f7e12bcad1e903cac1e906" "5157e8a825daff")
 SFX_POP = 0x66D36D                 # add esp, 0x14 (two arguments fewer now)
 PLAY_SITE = 0x40F7EE               # mov eax,[esi+4]; test eax,eax (esi: the picked buffer, frequency just set)
 SFX_DATA = 0x40F724                # 12 bytes of nop padding: [v * master][2000 log10(2) f32][2000 log10(127^2) i32]
 SFX_VOL = SFX_DATA
 SFX = 0x6A7502                     # 46 bytes of int3 padding between two functions
-SFX_TAIL = 0x40F372                # 14 bytes of nop padding
+CENTRE = 0x66D372                  # jne (positional slot) over push 0x40; push edi; call 0x40F960: always jump now
+VOICE_RET = 0x66D36B               # the effect start's voice loop, after calling the play routine
+PAN = 0x8D3D00                     # unused zeros at the end of .rdata (the loader makes patched pages executable)
+PAN_STR_VA = 0x8D3D80
 KEEP_V = round(127 * 10 ** ((-30 + 30 * 64 / 127) / 20))    # PS1 volume that gives the port's level of byte 64
 
 def sfx_patches():
@@ -888,18 +899,44 @@ def sfx_patches():
     site += H("f60680" "7506" "890d") + a32(SFX_VOL)     # positional slot: none; else mov [SFX_VOL], ecx
     site += b"\x90" * (len(SFX_ORIG) - len(site))
     data = a32(0) + struct.pack("<f", 2000 * math.log10(2)) + struct.pack("<i", round(2000 * math.log10(127 ** 2)))
-    tail = H("8b0e" "51" "8b11" "ff523c")                 # SetVolume(buffer, [esp])
-    tail += H("8b4604" "85c0" "c3")                       # as the play routine: mov eax,[esi+4]; test eax,eax
+    labels = {}
+    pan = asm(PAN, [H("8b0e" "51" "8b11" "ff523c"),       # SetVolume(buffer, [esp])
+                    H("31d2" "817c2418") + a32(VOICE_RET),  # pan 0; [esp+0x18]: the play routine's return address
+                    ("j8", 0x75, "set"),                  # another caller (SFX_VOL left over): centre
+                    H("8b442438" "0fb64807"),             # eax = record (effect start's [esp+0x10]); ecx = byte 7
+                    ("j8", 0xE3, "set"),                  # jecxz: centre
+                    H("8b54240c" "29c2" "c1ea02"),        # edx = (voice (its ebp) - record) / 4 = 2 + voice number
+                    H("0fbe940a") + a32(PAN_STR_VA - 3),  # movsx edx, PAN_STR[byte 7 - 1 + voice number]
+                    H("6bd2") + bytes([S.UNIT]),          # imul edx, UNIT: hundredths of dB
+                    "set", H("8b0e" "52" "51" "8b01" "ff5040"),   # SetPan(buffer, edx)
+                    "done", H("8b4604" "85c0" "c3")], labels)    # as the play routine: mov eax,[esi+4]; test eax,eax
+    assert PAN + len(pan) <= PAN_STR_VA
     head = [H("31c0" "8705") + a32(SFX_VOL), H("85c0"),   # eax = v * master, SFX_VOL = 0; none: as before
-            ("jcc", 0x84, SFX_TAIL + 8),
+            ("jcc", 0x84, labels["done"]),
             H("50" "d905") + a32(SFX_DATA + 4),           # push it; fld 2000 log10(2)
             H("db0424" "d9f1"),                           # fild [esp]; fyl2x: 2000 log10(v * master)
             H("da25") + a32(SFX_DATA + 8), H("db1c24"),   # fisub 2000 log10(127^2); fistp [esp]: hundredths of dB
-            ("j32", 0xE9, SFX_TAIL)]
+            ("j32", 0xE9, PAN)]
     head = asm(SFX, head, {})
-    return [(SFX_SITE, SFX_ORIG, site), (SFX_POP, H("83c414"), H("83c40c")),
+    return [(SFX_SITE, SFX_ORIG, site), (SFX_POP, H("83c414"), H("83c40c")), (CENTRE, H("750b"), H("eb0b")),
             (PLAY_SITE, H("8b460485c0"), b"\xe8" + rel(PLAY_SITE + 5, SFX)),
-            (SFX_DATA, b"\x90" * 12, data), (SFX, b"\xcc" * len(head), head), (SFX_TAIL, b"\x90" * len(tail), tail)]
+            (SFX_DATA, b"\x90" * 12, data), (SFX, b"\xcc" * len(head), head),
+            (PAN, bytes(len(pan)), pan), (PAN_STR_VA, bytes(len(S.PAN_STR)), S.PAN_STR)]
+
+def sound_banks(d):
+    """(chunk index, chunk offset, record count) of each sound effect bank chunk (type 3, records then RIFFs)"""
+    for e, (o, s, f, t) in enumerate(table(d)):
+        if f != 3 or o + s > len(d): continue
+        end = d.find(b"RIFF", o, o + s) - o
+        if end > 0: yield e, o, min(end, 32 * 24) // 24
+
+def patch_sfx_pans(d, chunks):
+    """record byte 7 of every sound bank: chunks {chunk: {record: byte 7}} (sfx_pans.PANS), else 0"""
+    d = bytearray(d)
+    for e, o, n in sound_banks(d):
+        for i in range(n):
+            if d[o + 24 * i] not in (0, 0xFF): d[o + 24 * i + 7] = chunks.get(e, {}).get(i, 0)
+    return bytes(d)
 
 EXE_PARTS = ("uncut", "dengeki", "stutter", "reverb", "loops", "identify", "fps60", "wobble", "sprites", "widescreen",
              "startback", "blend", "ffwd", "xbox", "ps", "sfx")
@@ -970,6 +1007,7 @@ def patch_exe(d, parts=EXE_PARTS):
     if "sfx" in parts:
         for va, orig, new in sfx: d[fo(va):fo(va) + len(new)] = new
         make_text_writable(d)                              # SFX_VOL lives in the code
+        make_text_writable(d, b".rdata", 0x20000000)       # the pan code lives in .rdata
     wc, otz, span, movie, rect = window_code()
     assert WIDE_WINDOW >= SPR + len(spr_code()[0]) and WIDE_WINDOW + len(wc) <= 0x6A8000
     assert d[fo(SPAN_SITE):fo(SPAN_SITE) + len(SPAN_LOAD)] == SPAN_LOAD, f"unexpected code at {SPAN_SITE:#x}"

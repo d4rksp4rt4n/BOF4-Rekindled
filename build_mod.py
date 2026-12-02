@@ -36,10 +36,11 @@ OPTIONS = [  # group, id, label, description, on/off by default[, choices "id=la
     (FIXES, "reverb", "PlayStation reverb",
      "Adds back the reverb the PS1's sound chip put on the music. The PC recordings are dry. Strength adjustable "
      "in BOF4_reverb.ini.", "on"),
-    (FIXES, "sfx", "PlayStation sound effect volumes (experimental)",
+    (FIXES, "sfx", "PlayStation sound effect volumes and stereo (experimental)",
      "Many sound effects play a quiet second voice under the main one, such as the lower note of the menu confirm. "
-     "The PC port plays both at the same level, the quiet voice's, made louder (-14 dB instead of -22 dB); this "
-     "plays every voice of an effect at its PS1 volume.",
+     "The PC port plays both at the same level, the quiet voice's, made louder (-14 dB instead of -22 dB), and "
+     "plays every effect in the centre. This plays every voice of an effect at its PS1 volume and stereo position, "
+     "so effects such as the enemy death swoosh sweep across again.",
      "off"),
     (MORE, "fps60", "60 fps",
      "Draws an in-between frame for each of the game's 30 frames per second, so camera and characters move "
@@ -108,8 +109,17 @@ def bps(src, p):
 
 # ---------------------------------------------------------------- variants
 def build_variants():
-    """Yields (path, key, original, patched), key = tuple of option ids applied, in IDS order (255 exe variants)."""
+    """Yields (path, key, original, patched), key = tuple of option ids applied, in IDS order (255 exe variants).
+    "sfx" also writes each sound bank's PS1 pans (sfx_pans.py) into its DAT file, on top of every other variant."""
     en = lambda f: open(os.path.join(config.CLEAN_DAT, f), "rb").read()
+    for path, key, src, dst in _variants(en):
+        yield path, key, src, dst
+        f = path[4:] if path.startswith("DAT\\") else None
+        if f in P.S.PANS and "sfx" in IDS: yield path, tuple(sorted(key + ("sfx",), key=IDS.index)), src, P.patch_sfx_pans(dst, P.S.PANS[f])
+    for f, chunks in P.S.PANS.items() if "sfx" in IDS else ():
+        yield "DAT\\" + f, ("sfx",), en(f), P.patch_sfx_pans(en(f), chunks)
+
+def _variants(en):
     # BOF4.exe stays untouched (GOG and Steam): dsound.dll applies the exe options in memory, per option, from
     # BOF4_Rekindled.mem; the installer writes the chosen ones into BOF4_Rekindled.ini
     exe = open(config.CLEAN_EXE, "rb").read()
@@ -173,11 +183,14 @@ def ops(src, dst):
             c = dst[0x10 + off:0x10 + off + size]; k = src.find(c)
             out.append(("C", k, size) if k >= 0 else ("L", c))
         return out
-    ents = P.table(dst)                                    # DAT container: per chunk
+    ents, old = P.table(dst), P.table(src)                 # DAT container: per chunk
     out = [("L", dst[:ents[0][0]])]
-    for o, s, f, t in ents:
+    for i, (o, s, f, t) in enumerate(ents):
         c = dst[o:o + s]; k = src.find(c) if s >= 64 else -1
-        out.append(("C", k, s) if k >= 0 else ("L", c))
+        if k >= 0: out.append(("C", k, s))
+        elif i < len(old) and old[i][1] == s:              # same chunk changed in place (sound bank pans): byte diff
+            out += [(a[0], a[1] + old[i][0], a[2]) if a[0] == "C" else a for a in ops(src[old[i][0]:old[i][0] + s], c)]
+        else: out.append(("L", c))
     return out
 
 def manifest():
