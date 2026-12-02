@@ -867,8 +867,9 @@ def blend_code():
 # Here the effect start turns the byte back into v, adds the effect's own offset (record byte 6, a copy of the PS1
 # table), scales by the effect master volume (0-127) and leaves v * master in SFX_VOL instead of setting a volume;
 # the play routine, after setting the frequency of the buffer it picked, sets that buffer's volume to
-# 20*log10(v * master / 127^2) dB and clears SFX_VOL. Positional (distance) updates and the other caller of the play
-# routine keep the port's behaviour.
+# 20*log10(v * master / 127^2) dB and clears SFX_VOL. Voices of volume 0 (byte 64, 386 voices; the PS1 driver's
+# handling of them is unknown) keep the port's -15 dB. Positional effects (slot flag 0x80: the port sets their
+# volume every frame from the distance) and the other caller of the play routine keep the port's behaviour.
 SFX_SITE = 0x66D33C                # add ecx,eax; imul ecx,edx; ecx /= 127; push ecx; push edi; call 0x40F900
 SFX_ORIG = H("03c80fafcab811080402f7e12bcad1e903cac1e906" "5157e8a825daff")
 SFX_POP = 0x66D36D                 # add esp, 0x14 (two arguments fewer now)
@@ -877,12 +878,14 @@ SFX_DATA = 0x40F724                # 12 bytes of nop padding: [v * master][2000 
 SFX_VOL = SFX_DATA
 SFX = 0x6A7502                     # 46 bytes of int3 padding between two functions
 SFX_TAIL = 0x40F372                # 14 bytes of nop padding
+KEEP_V = round(127 * 10 ** ((-30 + 30 * 64 / 127) / 20))    # PS1 volume that gives the port's level of byte 64
 
 def sfx_patches():
     """[(va, original bytes, new bytes)]"""
     a32 = lambda v: struct.pack("<I", v)
-    site = H("8d4c4880" "85c9" "7902" "31c9" "0fafca")    # ecx = 2 * byte + offset - 128 (v), at least 0; ecx *= master
-    site += H("83f901" "83d100") + H("890d") + a32(SFX_VOL)    # 0 -> 1 (-84 dB); mov [SFX_VOL], ecx
+    site = H("8d4c4880" "85c9" "7f05")                    # ecx = 2 * byte + offset - 128 (v); v <= 0:
+    site += H("b9") + a32(KEEP_V) + H("0fafca" "41")     #   the port's -15 dB; ecx = v * master + 1 (0: -84 dB)
+    site += H("f60680" "7506" "890d") + a32(SFX_VOL)     # positional slot: none; else mov [SFX_VOL], ecx
     site += b"\x90" * (len(SFX_ORIG) - len(site))
     data = a32(0) + struct.pack("<f", 2000 * math.log10(2)) + struct.pack("<i", round(2000 * math.log10(127 ** 2)))
     tail = H("8b0e" "51" "8b11" "ff523c")                 # SetVolume(buffer, [esp])
