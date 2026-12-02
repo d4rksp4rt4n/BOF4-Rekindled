@@ -50,7 +50,7 @@ OPTIONS = [  # group, id, label, description, on/off by default[, choices "id=la
      "New key setups put the camera on LB/RB. While you play with a controller, button hints show its buttons.", "off"),
     (PAD, "icons", "Button icons:",
      "Shows Xbox or PlayStation button symbols instead of the circled numbers 1–10 on the Key/Pad Setting "
-     "screen, and in the controller's button hints (A green, B red...).", "off", "=Numbers (original)", "xbox=Xbox", "ps=PlayStation"),
+     "screen and in the controller's button hints, styled like the PS1: round coloured face buttons, grey keys.", "off", "=Numbers (original)", "xbox=Xbox", "ps=PlayStation"),
 ]
 # A release without options still being tested:  py build_mod.py --without widescreen --out mod\release
 # (the options, their exe parts and DLL variants are left out; README.txt there drops their paragraphs)

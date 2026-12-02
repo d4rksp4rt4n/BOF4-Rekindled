@@ -25,11 +25,6 @@ def table(d):
 def unpack(g):
     return [[g[(y * N + x) // 2] >> (4 * (x & 1)) & 15 for x in range(N)] for y in range(N)]
 
-def ring(font):
-    """The circled 1 without its digit."""
-    px = unpack(font[FIRST_GLYPH * CELL:(FIRST_GLYPH + 1) * CELL])
-    return [[0 if (x - 11.5) ** 2 + (y - 11.5) ** 2 < 8.3 ** 2 else px[y][x] for x in range(N)] for y in range(N)]
-
 def text(im, s, size, squeeze=1.0, stroke=0):
     f = ImageFont.truetype(FONT, size * S)
     l, t, r, b = f.getbbox(s, stroke_width=stroke)
@@ -67,15 +62,31 @@ def draw(kind):
         k = r * 0.75; d.polygon([(C - k * 0.7, C - k), (C + k, C), (C - k * 0.7, C + k)], fill=255)
     return im.resize((N, N), Image.BOX)
 
+# Key/Pad screen: PS1-style round buttons, a dark disc with the symbol in its colour. Drawn with palette 14 (the exe's
+# xbox/ps part sets it for that screen's pad glyphs), so the values here are palette 14 indices, not text ink.
+COLOURS = {"xbox": ["green", "red", "blue", "yellow"], "ps": ["blue", "red", "pink", "green"]}   # buttons 1-4
+
+def disc(kind, colour):
+    """24x24 palette 14 indices: dark disc, symbol in colour."""
+    big = Image.new("L", (N * S, N * S)); ImageDraw.Draw(big).ellipse((C - 10.6 * S, C - 10.6 * S, C + 10.6 * S, C + 10.6 * S), fill=255)
+    dc, sc = big.resize((N, N), Image.BOX).load(), draw(kind).load()
+    return [[P14[colour] if sc[x, y] > 110 else P14["dark"] if dc[x, y] > 110 else 0 for x in range(N)] for y in range(N)]
+
+def keycap(kind):
+    """24x24 palette 14 indices: the other buttons as the PS1's grey "R1" keys: light grey, dark edge and symbol."""
+    big = Image.new("L", (N * S, N * S)); d = ImageDraw.Draw(big)
+    d.rounded_rectangle((C - 10.6 * S, C - 8 * S, C + 10.6 * S, C + 8 * S), radius=3 * S, fill=255)
+    inner = Image.new("L", (N * S, N * S)); ImageDraw.Draw(inner).rounded_rectangle(
+        (C - 9.2 * S, C - 6.6 * S, C + 9.2 * S, C + 6.6 * S), radius=2 * S, fill=255)
+    kc, ic, sc = big.resize((N, N), Image.BOX).load(), inner.resize((N, N), Image.BOX).load(), draw(kind).load()
+    return [[P14["dark"] if sc[x, y] > 110 else P14["light"] if ic[x, y] > 110 else P14["dark"] if kc[x, y] > 110
+             else 0 for x in range(N)] for y in range(N)]
+
 def glyphs(font, set_):
-    """10 glyph cells (288 bytes each) for SETS[set_]."""
-    base, out = ring(font), b""
-    for kind in SETS[set_]:
-        cov = draw(kind).load()
-        px = [row[:] for row in base]
-        for y in range(N):
-            for x in range(N):
-                if cov[x, y] > 24: px[y][x] = max(1, min(8, 9 - round(cov[x, y] / 255 * 8)))
+    """10 glyph cells (288 bytes each) for SETS[set_]: face buttons as discs, the others as grey keys."""
+    out = b""
+    for b, kind in enumerate(SETS[set_]):
+        px = disc(kind, COLOURS[set_][b]) if b < 4 else keycap(kind)
         out += bytes(px[y][x] | px[y][x + 1] << 4 for y in range(N) for x in range(0, N, 2))
     return out
 
@@ -91,15 +102,15 @@ def patch_font(init, set_):
 # (chunk 8: 16x16 cells, big keycaps; chunk 10: 12x12, small ones), with palette 14 (INIT.DAT chunk 1) for colour.
 # A slot shows cell columns u..u+w-1 of '0' and advances w-1, so a 2-slot label is 2(w-1)+1 columns wide.
 LABEL_FONTS = {8: (16, 104, 3, 10), 10: (12, 91, 2, 8)}   # chunk: cell, glyphs before, '0' u and width (exe tables)
-DOUBLE = {5, 6, 9, 10}                                     # buttons with a 2-slot label (as in the exe)
-P14 = {"white": 8, "grey": 2, "green": 7, "red": 14, "blue": 4, "yellow": 5, "pink": 11}
+DOUBLE = {1, 2, 3, 4, 5, 6, 9, 10}                                   # buttons with a 2-slot label (as in the exe)
+P14 = {"white": 8, "grey": 2, "dark": 1, "light": 3, "green": 7, "red": 14, "blue": 5, "yellow": 5, "pink": 11}   # blue: palette 13 (patch_uncut_en.BLUE)
 LABELS = {"numbers": [(str(n), "white") for n in range(1, 11)],
           "xbox": [("A", "green"), ("B", "red"), ("X", "blue"), ("Y", "yellow"), ("LB", "white"), ("RB", "white"),
                    ("view", "white"), ("menu", "white"), ("LS", "white"), ("RS", "white")],
           "ps": [("cross", "blue"), ("circle", "red"), ("square", "pink"), ("triangle", "green"), ("L1", "white"),
                  ("R1", "white"), ("select", "white"), ("start", "white"), ("L3", "white"), ("R3", "white")]}
 
-def label_canvas(font, cw, u, w, text, colour, slots):
+def label_canvas(font, cw, u, w, text, colour, slots, face=False):
     """Label art as rows of palette 14 indices, slots * (w - 1) + 1 columns wide."""
     W = slots * (w - 1) + 1
     cell = lambda ch: [[font[((ord(ch) - 0x20) * cw * cw + y * cw + x) // 2] >> (4 * (x & 1)) & 15 for x in range(cw)]
@@ -107,6 +118,26 @@ def label_canvas(font, cw, u, w, text, colour, slots):
     rows = [y for y in range(cw) if any(cell("0")[y])]
     top, bot = rows[0], rows[-1]
     out = [[0] * W for _ in range(cw)]
+    if face:                                               # face buttons (1-4): a dark disc as tall as the cell, no keycap
+        Z = 8; R = min(W, cw) / 2 - 0.2                    # (exe), the letter or symbol smaller inside, like the PS1
+        cx, cy = W * Z / 2, cw * Z / 2
+        disc_im = Image.new("L", (W * Z, cw * Z)); ImageDraw.Draw(disc_im).ellipse((cx - R * Z, cy - R * Z, cx + R * Z, cy + R * Z), fill=255)
+        sym = Image.new("L", (W * Z, cw * Z)); d = ImageDraw.Draw(sym)
+        r, lw = R * Z * 0.55, max(Z, round(R * Z * 0.2))
+        if len(text) <= 2:
+            f = ImageFont.truetype(FONT.replace("timesbd", "arialbd"), round(R * 1.35 * Z))   # bold sans: clear when small
+            sw = Z // 3 if cw >= 16 else 0                 # the small font has no room for a thicker stroke
+            l, t, rr, b = f.getbbox(text, stroke_width=sw)
+            d.text((cx - (l + rr) / 2, cy - (t + b) / 2), text, font=f, fill=255, stroke_width=sw, stroke_fill=255)
+        elif text == "cross":
+            for a, b in ((-r, r), (r, -r)): d.line((cx - r, cy + a, cx + r, cy + b), fill=255, width=lw)
+        elif text == "circle": d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=255, width=lw)
+        elif text == "square": k = r * 0.85; d.rectangle((cx - k, cy - k, cx + k, cy + k), outline=255, width=lw)
+        elif text == "triangle":
+            d.polygon([(cx, cy - r * 1.05), (cx + r, cy + r * 0.7), (cx - r, cy + r * 0.7)], outline=255, width=lw)
+        dc, sc = disc_im.resize((W, cw), Image.BOX).load(), sym.resize((W, cw), Image.BOX).load()
+        return [[P14[colour] if sc[x, y] > 100 else P14["dark"] if dc[x, y] > 110 else 0 for x in range(W)]
+                for y in range(cw)]
     if len(text) <= 2:                                     # letters and digits: the font's own glyphs, side by side
         parts = [cell(ch) for ch in text]
         cols = [[x for x in range(cw) if any(p[y][x] for y in range(cw))] for p in parts]
@@ -160,7 +191,7 @@ def label_glyphs(init, chunk, set_):
     font, out = init[o:o + s], b""
     for b, (text, colour) in enumerate(LABELS[set_], 1):
         slots = 2 if b in DOUBLE else 1
-        art = label_canvas(font, cw, u, w, text, colour, slots)
+        art = label_canvas(font, cw, u, w, text, colour, slots, face=b <= 4)
         for k in range(2):
             px = [[0] * cw for _ in range(cw)]
             if k < slots:
@@ -183,23 +214,31 @@ def patch_labels(init, set_):
     for i, e in enumerate(ents): struct.pack_into("<4I", out, i * 16, *e)
     return bytes(out)
 
+BLUE = {"xbox": 3, "ps": 1}            # the button drawn with palette 13 (as patch_uncut_en.BLUE)
+
+def palette(init, n):
+    """Palette n of INIT.DAT chunk 1 (the 16 text/system palettes) as (r, g, b)."""
+    o = table(init)[1][0]
+    return [((v & 31) << 3, (v >> 5 & 31) << 3, (v >> 10 & 31) << 3)       # PS1 BGR555
+            for v in struct.unpack_from("<16H", init, o + n * 32)]
+
 def preview(path, init):
-    """Original row, then each set: black (normal) and red (selected) ramps on the window colour."""
+    """The original circled numbers (text ink, dark), then each set as the game draws it, on the window colour."""
     o, s, f, t = table(init)[FONT_CHUNK]
     font = init[o:o + s]
     rows = [font[FIRST_GLYPH * CELL:(FIRST_GLYPH + 10) * CELL]] + [glyphs(font, k) for k in SETS]
+    ink = [(30 + (v - 1) * 22,) * 3 for v in range(16)]
     Z, bg = 4, (0xD8, 0xD0, 0xB0)
-    ramps = [lambda v: (30 + (v - 1) * 22,) * 3, lambda v: (0xC0 + (v - 1) * 3, 0x20 + (v - 1) * 20, 0x18 + (v - 1) * 20)]
-    im = Image.new("RGB", (10 * 26 * Z * 2, len(rows) * 26 * Z), bg)
+    im = Image.new("RGB", (10 * 26 * Z, len(rows) * 26 * Z), bg)
     for r, row in enumerate(rows):
-        for h, ramp in enumerate(ramps):
-            for i in range(10):
-                px = unpack(row[i * CELL:(i + 1) * CELL])
-                for y in range(N):
-                    for x in range(N):
-                        if px[y][x]:
-                            X, Y = ((h * 10 + i) * 26 + 1 + x) * Z, (r * 26 + 1 + y) * Z
-                            im.paste(ramp(px[y][x]), (X, Y, X + Z, Y + Z))
+        for i in range(10):
+            pal = ink if r == 0 else palette(init, 13 if i + 1 == BLUE[list(SETS)[r - 1]] else 14)
+            px = unpack(row[i * CELL:(i + 1) * CELL])
+            for y in range(N):
+                for x in range(N):
+                    if px[y][x]:
+                        X, Y = (i * 26 + 1 + x) * Z, (r * 26 + 1 + y) * Z
+                        im.paste(pal[px[y][x]], (X, Y, X + Z, Y + Z))
     im.save(path)
 
 if __name__ == "__main__":

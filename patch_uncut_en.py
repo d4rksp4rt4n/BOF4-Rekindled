@@ -724,7 +724,40 @@ LETTER_SITE, LETTER_ORIG = 0x62A5F8, H("c6461100" "66894616")    # letter loop: 
 KEYPAD_KEYS = 0x501116             # return address of the Key/Pad screen's keyboard column (draw_button's caller)
 LABEL_PALETTE = 0x3C0E             # palette 14 (INIT.DAT chunk 1)
 LABEL_BASE = {"small": 91, "big": 104}   # first label glyph in each keycap font (button_icons.LABEL_FONTS)
-LABEL_DOUBLE = sum(1 << b for b in (5, 6, 9, 10))   # buttons with a 2-slot label (button_icons.DOUBLE)
+LABEL_DOUBLE = sum(1 << b for b in (1, 2, 3, 4, 5, 6, 9, 10))   # buttons with a 2-slot label (button_icons.DOUBLE)
+# List scrollbars show "PgUp"/"PgDn" as two texture sprites (loop at 0x678F96, (u, v) table 0x95BA04, submit 0x678FEF).
+# In pad mode they become draw_button hints for L1/R1 (the page keys), centred where the sprites were.
+PAGE = 0x6A7AB0                    # after the clear stub, before the music stub
+PAGE_SITE, PAGE_TABLE, DRAW_BUTTON, PACKET = 0x678FEF, 0x95BA04, 0x62A1B0, 0xB4EFA0
+# Face buttons (1-4) are PS1-style round labels with no keycap around them: draw_button's frame pieces (submits of
+# its left cap, middle and right cap) are skipped for them; shoulder and other buttons keep the grey keycap.
+FRAME_SITES = (0x62A492, 0x62A545, 0x62A57E)
+FRAME = 0x6A7EE0                   # after the icons stub, before the widescreen window stub
+# Xbox/PlayStation icons (button_icons.glyphs) and labels are PS1-style round buttons: palette 14 has their dark grey,
+# red, pink, green and yellow, palette 13 (same dark grey) the blue. So the blue button (PS cross = 1, Xbox X = 3) is
+# drawn with palette 13, everything else with 14. The icon parts set a bit each in ICON_SET (xbox 1, ps 2; the loader
+# ORs feature bytes). The Key/Pad screen's pad glyphs (draw_button's pad branch, which used the text colour) and the
+# hint labels (the letter stub) both go through ICONS.
+ICON_SITE, ICON_ORIG = 0x62A243, H("66896e12" "66c746140c11")   # mov [esi+0x12], bp; mov word [esi+0x14], 0x110c
+ICONS = 0x6A78C0                   # after the bath branch code, before the scene redirects
+ICON_SET = ICONS + 0x3F
+ICON_BITS = {"xbox": 1, "ps": 2}
+BLUE = {"xbox": 3, "ps": 1}        # the button drawn with palette 13
+
+def icon_code():
+    """Returns (code, entry points): "keypad" (pad branch, glyph index in di), "label" (button in [cur])."""
+    a32 = lambda v: struct.pack("<I", v)
+    prog = ["keypad", H("66c746140c11" "89f8" "2c5d"), ("j8", 0xEB, "pal"),    # al = glyph - 0x5D = button
+            "label", b"\xa0" + a32(PAD + 1),                                     # al = [button]
+            "pal", H("66c74612") + struct.pack("<H", LABEL_PALETTE)]
+    for part, bit in ICON_BITS.items():
+        prog += [H("f605") + a32(ICON_SET) + bytes([bit]), ("j8", 0x74, "n" + part),
+                 H("3c") + bytes([BLUE[part]]), ("j8", 0x74, "blue"), "n" + part]
+    prog += [b"\xc3", "blue", H("66c74612") + struct.pack("<H", LABEL_PALETTE - 1) + b"\xc3"]
+    labels = {}
+    c = asm(ICONS, prog, labels)
+    assert len(c) <= ICON_SET - ICONS
+    return c, labels
 
 def asm(base, prog, labels):
     """Tiny assembler: bytes, str = label, ("j8"/"j32"/"call"/"jcc", opcode, label or address). Fills labels.
@@ -776,11 +809,22 @@ def pad_code():
             H("85c9"), ("j8", 0x74, "lsmall"),              # ecx: big keycap font?
             H("83c0") + bytes([LABEL_BASE["big"]]), ("j8", 0xEB, "lput"),
             "lsmall", H("83c0") + bytes([LABEL_BASE["small"]]),
-            "lput", H("66894616" "66c74612") + struct.pack("<H", LABEL_PALETTE) + H("58"), ("j8", 0xEB, "ltest"),
+            "lput", H("66894616"), ("call", 0xE8, icon_code()[1]["label"]), H("58"), ("j8", 0xEB, "ltest"),
             "lplain", H("66894616"),                        # (mov [esi+0x16], ax)
             "ltest", H("85c9" "c3")]                        # the caller's jne needs test ecx, ecx
     labels = {}
-    return asm(PAD, prog, labels), labels
+    c = asm(PAD, prog, labels)
+    page = ["page", H("803d") + a32(mode) + b"\x00", ("j8", 0x74, "psub"),    # (sprite packet built, args 0x14, 1)
+            b"\xba" + a32(0x400) + H("81fe") + a32(PAGE_TABLE), ("j8", 0x74, "pbit"), b"\xba" + a32(0x800),
+            "pbit", H("52"), ("call", 0xE8, PAD_BUTTON), H("5a" "85c0"), ("j8", 0x74, "psub"),   # L1 / R1 on the pad?
+            b"\xa1" + a32(PACKET) + H("8b4008" "0fbfc8" "c1f810"),    # ecx = x, eax = y of the sprite
+            H("83c105" "6a08" "52" "6a02" "50" "51"),        # draw_button(x + 5, y, centred small keycap, bit, colour 8)
+            ("call", 0xE8, DRAW_BUTTON), H("83c414" "c3"),  # instead of submitting the sprite
+            "psub", ("j32", 0xE9, 0x502070)]
+    c2 = asm(PAGE, page, labels)
+    frame = ["frame", b"\xa0" + a32(cur) + H("fec8" "3c04"), ("j8", 0x73, "fgo"), b"\xc3",   # button 1-4: no frame
+             "fgo", ("j32", 0xE9, 0x502070)]
+    return c, c2, asm(FRAME, frame, labels), labels
 
 # PS1 subtractive blending (Fou-Lu's black sword swipe): on the PS1, semi-transparency only applies to texels with
 # the STP bit; the others are drawn opaque. The port draws such a primitive twice (0x403620): first the opaque texels
@@ -812,7 +856,7 @@ def blend_code():
     return asm(BLEND, prog, labels), labels
 
 EXE_PARTS = ("uncut", "dengeki", "stutter", "reverb", "loops", "identify", "fps60", "wobble", "sprites", "widescreen",
-             "startback", "blend", "ffwd")
+             "startback", "blend", "ffwd", "xbox", "ps")
 
 def patch_exe(d, parts=EXE_PARTS):
     d = bytearray(d)
@@ -928,17 +972,32 @@ def patch_exe(d, parts=EXE_PARTS):
         assert wobble_orig_ok(d, b), f"unexpected code at {b:#x}"
     if "wobble" in parts:
         for va, c in wobble_code(): d[fo(va):fo(va) + len(c)] = c
-    pc, pl = pad_code()
+    pc, pc2, pc3, pl = pad_code()
     assert PAD + len(pc) <= CAVE, "Start/Back stubs too big"
-    pad_sites = [(PAD_SITE, PAD_CMP + b"\x7c\xe5", "joy", 5), (LETTER_SITE, LETTER_ORIG, "letter", 8)]
+    assert PAGE >= CLEAR + len(clear_code()[0]) and PAGE + len(pc2) <= MUSIC, "page hint stub does not fit"
+    pad_sites = [(PAD_SITE, PAD_CMP + b"\x7c\xe5", "joy", 5), (LETTER_SITE, LETTER_ORIG, "letter", 8),
+                 (PAGE_SITE, b"\xe8" + rel(PAGE_SITE + 5, 0x502070), "page", 5)]
+    pad_sites += [(site, b"\xe8" + rel(site + 5, 0x502070), "frame", 5) for site in FRAME_SITES]
+    assert FRAME >= SPR + len(spr_code()[0]) and FRAME + len(pc3) <= WIDE_WINDOW
     pad_sites += [(site, b"\xe8" + rel(site + 5, KEY_NAME), "name", 5) for site in NAME_SITES]
     for site, orig, _, _ in pad_sites:
         assert d[fo(site):fo(site) + len(orig)] == orig, f"unexpected code at {site:#x}"
     pd = PAD_DEFAULTS - DATA_VA + DATA_RAW
     assert d[pd:pd + 24] == PAD_DEFAULTS_ORIG, "default joystick table not as expected"
+    assert d[fo(ICON_SITE):fo(ICON_SITE) + 10] == ICON_ORIG, f"unexpected code at {ICON_SITE:#x}"
+    ic, il = icon_code()
+    assert ICONS >= CAVE + len(cave_code()) and ICON_SET < REDIR
+    assert d[fo(ICONS):fo(ICON_SET) + 1] == bytes(ICON_SET + 1 - ICONS), "icon cave not free"
+    if {"startback", "xbox", "ps"} & set(parts):           # palette choice, shared by the labels and the Key/Pad icons
+        d[fo(ICONS):fo(ICONS) + len(ic)] = ic
+    for part, bit in ICON_BITS.items():
+        if part in parts:
+            d[fo(ICON_SET)] |= bit
+            d[fo(ICON_SITE):fo(ICON_SITE) + 10] = b"\xe8" + rel(ICON_SITE + 5, il["keypad"]) + b"\x90" * 5
     if "startback" in parts:
-        assert d[fo(PAD):fo(PAD) + len(pc)] == bytes(len(pc)), "Start/Back cave not free"
-        d[fo(PAD):fo(PAD) + len(pc)] = pc
+        for a, code in ((PAD, pc), (PAGE, pc2), (FRAME, pc3)):
+            assert d[fo(a):fo(a) + len(code)] == bytes(len(code)), "Start/Back cave not free"
+            d[fo(a):fo(a) + len(code)] = code
         for site, orig, name, n in pad_sites:              # call stub, nop the rest (the joy cmp's jl stays)
             d[fo(site):fo(site) + n] = b"\xe8" + rel(site + 5, pl[name]) + b"\x90" * (n - 5)
         d[pd:pd + 24] = PAD_DEFAULTS_NEW

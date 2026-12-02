@@ -80,12 +80,14 @@ Controller (experimental, off by default)
     also puts the camera on LB/RB and Change Rank on the right stick click. With an existing
     setup that has the camera or anything else on Back/Start, those buttons do both: move it in
     Camp -> Setting -> Key/Pad Setting.
-    Button hints (world map Menu panel, battle Menu/Enemy(s) labels, buttons in help text) show
+    Button hints (world map Menu panel, battle Menu/Enemy(s) labels, buttons in help text, list PgUp/PgDn) show
     the controller's button in their keycaps while you play with it (in the style chosen under
     Button icons), and keyboard keys once you press a key.
   - Button icons (Numbers, Xbox or PlayStation): the game names pad
-    buttons with circled numbers 1-10 on the Key/Pad Setting screen. Xbox and PlayStation show the buttons instead: A, B, X, Y, LB, RB, View, Menu, LS, RS, or
-    cross, circle, square, triangle, L1, R1, Select, Start, L3, R3.
+    buttons with circled numbers 1-10 on the Key/Pad Setting screen. Xbox and PlayStation show the buttons instead, styled like the PS1's: face buttons as
+    round dark buttons, A, B, X, Y (green, red, blue, yellow) or cross, circle, square, triangle
+    (blue, red, pink, green); the others as grey keys: LB, RB, View, Menu, LS, RS or L1, R1,
+    Select, Start, L3, R3.
 
 Needs only the English GOG version. No d3d9.dll or other patch is required.
 BOF4.exe stays untouched: the installer adds dsound.dll, BOF4_Rekindled.mem and

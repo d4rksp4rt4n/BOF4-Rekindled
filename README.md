@@ -20,8 +20,8 @@ are experimental and off by default.
 | | Widescreen | At a 16:9 resolution the game stretches its 4:3 picture to the full width. This keeps the proportions right and shows more of the 3D scene at the sides instead; menus, text and the HUD stay in the centred 4:3 area, and movies play in 4:3 with black bars. Choose the resolution in the game: Camp → Settings → Screen adjust |
 | | Sprite depth scaling | Characters are fixed-size sprites while the 3D around them shrinks with distance, so a villager up the street looks like it grows next to the floor under it. This shrinks characters further away than the player like the 3D around them (the player and everyone closer keep their size). Insert switches between shrink only, full perspective and off while playing |
 | Always on | Fast-forward | Home switches the game speed between 1x, 2x, 3x and 4x while playing (shown in the window title). Music plays on at normal speed. Needs `bof4_reverb.dll`, which comes with Correct music loops, PlayStation reverb, 60 fps, Widescreen or Sprite depth scaling |
-| Controller (experimental) | Start/Back as Start/Select | A controller's Start and Back (View/Select) buttons work as the PS1's Start and Select. The PC port leaves them on the stick clicks and its Key/Pad Setting screen can't move them. A new key setup also puts the camera on LB/RB and Change Rank on the right stick click. Button hints (the world map's Menu panel, battle's Menu and Enemy(s) labels, buttons named in help text) show keyboard keys even with a controller; with this their keycaps show the controller's button while you play with it (A, B, LB… in their colours, ✕ ○ □ △…, or numbers, as chosen under Button icons), and keys again once you press a key |
-| | Button icons | Numbers (original), Xbox or PlayStation. The game names controller buttons with circled numbers ①–⑩ on the Key/Pad Setting screen. Xbox and PlayStation show the button itself instead: A, B, X, Y, LB, RB, View, Menu, LS, RS, or ✕, ○, □, △, L1, R1, Select, Start, L3, R3 |
+| Controller (experimental) | Start/Back as Start/Select | A controller's Start and Back (View/Select) buttons work as the PS1's Start and Select. The PC port leaves them on the stick clicks and its Key/Pad Setting screen can't move them. A new key setup also puts the camera on LB/RB and Change Rank on the right stick click. Button hints (the world map's Menu panel, battle's Menu and Enemy(s) labels, buttons named in help text, the PgUp/PgDn of list scrollbars) show keyboard keys even with a controller; with this their keycaps show the controller's button while you play with it (as on the PS1: face buttons as round dark buttons without a keycap, A, B, X, Y or ✕ ○ □ △ in their colours, or 1-4; the others as their name in the grey keycap: LB, L1…, as chosen under Button icons), and keys again once you press a key |
+| | Button icons | Numbers (original), Xbox or PlayStation. The game names controller buttons with circled numbers ①–⑩ on the Key/Pad Setting screen. Xbox and PlayStation show the buttons instead, styled like the PS1's own: the face buttons as round dark buttons, A, B, X, Y in green, red, blue and yellow, or ✕, ○, □, △ in blue, red, pink and green; the others as grey keys with LB, RB, View, Menu, LS, RS or L1, R1, Select, Start, L3, R3 |
 
 The installer explains each option when you point at it.
 
@@ -164,9 +164,14 @@ The loop analysis in `loops\` (only needed to regenerate `reverb\loops_table.h`)
   the keycap's letter loop draws the button's label instead: 2 glyphs per button appended to both keycap fonts
   in `INIT.DAT` (`button_icons.patch_labels`), drawn with palette 14, which has the green, red, blue, yellow
   and pink. The label art comes with the chosen icon set, so the exe needs no setting.
+  List scrollbars draw PgUp/PgDn as two texture sprites (`0x678F96`); in controller mode they become the same
+  keycap hints, for L1 and R1.
 - **Button icons:** the circled numbers are font glyphs 0x5E–0x67 (text chars 0x7E–0x87, the PS1's button
-  symbol codes). `button_icons.py` redraws them inside the game's own ring at 8× and reduces them to the
-  font's 8 ink levels, so they take the text colours (red when selected) like letters.
+  symbol codes). `button_icons.py` redraws them at 8× in the PS1's style (round dark face buttons, grey
+  keys for the others), with the colours matched to the PS1 screens: palette 14 has the dark grey, red, pink, green
+  and yellow, palette 13 the blue, so the exe draws the blue button (✕, Xbox X) with 13 and the rest with 14. The
+  icon sets' exe part tells the exe which set it is and makes the Key/Pad screen use those palettes instead of the
+  text colour. Controller hints for face buttons skip the keycap frame, like the PS1's round buttons.
 - **Music:** the PC version streams MP3s. A stub in the exe loads `bof4_reverb.dll`, which wraps the MP3
   decoder:
   - **Loops:** it jumps from each recording's loop end to its loop start, sample-exact, skipping the final
