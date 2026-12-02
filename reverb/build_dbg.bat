@@ -1,0 +1,1 @@
+cl /nologo /O2 /MT /LD /W3 /D_CRT_SECURE_NO_WARNINGS bof4_reverb.c loops.c fps60_dbg.c sprites.c widescreen_dbg.c /Fe:bof4_reverb.dll /link /NOLOGO kernel32.lib user32.lib
