@@ -1,8 +1,9 @@
-# BOF4 Rekindled – Breath of Fire IV uncut content, fixes and enhancements (GOG PC)
+<img width="4000" height="1240" alt="bof4r" src="https://github.com/user-attachments/assets/ebf7c728-967d-4711-8406-5f41e35eba34" />
+# BOF4 Rekindled – Breath of Fire IV uncut content, fixes and enhancements (GOG/STEAM PC)
 
 *Formerly "Breath of Fire IV – English Uncut". Installs made with the old installer are picked up as they are.*
 
-A patcher for the English GOG release of *Breath of Fire IV* that restores content cut from the Western
+A patcher for the English GOG/STEAM release of *Breath of Fire IV* that restores content cut from the Western
 release and fixes several problems of the PC port. It comes as a small Windows installer with a GUI. Every
 option can be switched on or off, and "Restore original files" undoes everything. 
 
@@ -28,8 +29,8 @@ The installer explains each option when you point at it.
 
 ## For players
 
-1. You need the English GOG version of Breath of Fire IV. The installer checks every file and refuses
-   to change anything that isn't the original English GOG data.
+1. You need the English GOG/STEAM version of Breath of Fire IV. The installer checks every file and refuses
+   to change anything that isn't the original English data.
 2. Download `BOF4_Rekindled.exe` from this repository's **Releases** page, put it next to `BOF4.exe`
    and run it. Switch on the options you want and press **Apply**.
 3. Originals are kept in `BOF4_Rekindled_backup`. Run the installer again any time to change options or
