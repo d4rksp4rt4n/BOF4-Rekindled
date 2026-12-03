@@ -1,5 +1,5 @@
-<img width="4000" height="1240" alt="bof4r" src="https://github.com/user-attachments/assets/ebf7c728-967d-4711-8406-5f41e35eba34" />
 # BOF4 Rekindled – Breath of Fire IV uncut content, fixes and enhancements (GOG/STEAM PC)
+<img width="4000" height="1240" alt="bof4r" src="https://github.com/user-attachments/assets/ebf7c728-967d-4711-8406-5f41e35eba34" />
 
 *Formerly "Breath of Fire IV – English Uncut". Installs made with the old installer are picked up as they are.*
 
