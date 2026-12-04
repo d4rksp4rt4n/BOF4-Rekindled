@@ -609,6 +609,7 @@ static int fps_mid(const Frame *P, const Frame *N, Vtx *out, float t, Stats *s) 
 static int g_speed = 1, g_ff_key, g_ff_n;
 static u32 g_ms_orig[4];
 void bof4_title(int slot, const char *text);                /* sprites.c */
+void window_tick(void);                                     /* window.c */
 
 static void ff_poll(void) {
     int key = MEM(u8, DIK_STATE + DIK_HOME) & 0x80, i;
@@ -706,6 +707,7 @@ static void log_stats(void) {
 __declspec(dllexport) int __cdecl bof4_fps_present(int a) {
     u32 n; double t;
     init();
+    window_tick();
     if (MEM(u8, FEATURES) & 4) ff_poll();
     if (g_speed > 1) {                                  /* the limiter paces; present every speed-th frame */
         g_sched = 0;                                    /* 60 fps pacing restarts at 1x */

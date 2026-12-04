@@ -79,6 +79,17 @@ Enhancements (experimental, off by default)
         [sprites]
         strength=100   ; % of the full perspective size change
         grow=1         ; characters closer to the camera get bigger too (default 0)
+  - Display mode: Exclusive fullscreen (the game's own), Borderless fullscreen or Window.
+    Borderless covers the screen at the desktop's resolution without switching the display mode,
+    so Alt-Tab is instant. Window is a normal window you can move, resize and minimise; it keeps
+    the desktop's shape, so the picture keeps its own, and remembers its size and place
+    (bof4_reverb.dll). Maximise it or press Alt+Enter for borderless fullscreen, Alt+Enter again
+    for the window. The mouse is free in both. This sets GOG's dxcfg.ini (presentation=windowed,
+    display=desktop, scaling=fit; on Steam, which has none, it is created); Restore puts it back.
+    The window's size is kept in BOF4_reverb.ini; delete height, x and y to start centred again:
+        [window]
+        scale=2        ; first start: 480 lines x scale high (fitted to the screen)
+        height=960     ; inner height; the width follows the desktop's shape
 
 
 Controller (experimental, off by default)
@@ -123,7 +134,8 @@ everything; originals are kept in BOF4_Rekindled_backup.
 The installer checks every file before changing anything. It refuses to run on files that
 aren't the original English GOG ones, e.g. if the German patch's DAT files are installed.
 
-Files changed: dsound.dll, BOF4_Rekindled.mem, BOF4_Rekindled.ini, bof4_reverb.dll (added) and DAT\ AREAM027, AREAD157, AREAD145 (scenes), AREAD068, AREAS052
+Files changed: dsound.dll, BOF4_Rekindled.mem, BOF4_Rekindled.ini, bof4_reverb.dll (added),
+dxcfg.ini (Display mode) and DAT\ AREAM027, AREAD157, AREAD145 (scenes), AREAD068, AREAS052
 (store), INIT, AB000_00, BTLEND (Identify), AB000_00, CAMP, COMMU03, MASTER, MSHOP, SGAMEN, SHOP
 (descriptions), INIT (button icons), BGM008, BGM016 (boss victory themes).
 

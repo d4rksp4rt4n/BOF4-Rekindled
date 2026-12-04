@@ -51,6 +51,11 @@ OPTIONS = [  # group, id, label, description, on/off by default[, choices "id=la
     (MORE, "sprites", "Sprite depth scaling",
      "Characters far from the camera shrink like the 3D around them, instead of seeming to grow. Insert switches "
      "the mode while playing.", "off"),
+    (MORE, "display", "Display mode:",
+     "Borderless fullscreen: the game covers the screen without changing the display mode, so Alt-Tab is instant. "
+     "Window: a resizable window that keeps the picture's shape; maximise it or press Alt+Enter for borderless "
+     "fullscreen, Alt+Enter again for the window. Sets dxcfg.ini (restored by Restore).",
+     "off", "=Exclusive fullscreen", "borderless=Borderless fullscreen", "window=Window"),
     (PAD, "startback", "Start/Back as Start/Select",
      "A controller's Start and Back work as the PS1 Start and Select (Press Enter, the world map's travel menu). "
      "New key setups put the camera on LB/RB. While you play with a controller, button hints show its buttons.", "off"),
@@ -73,6 +78,7 @@ ALWAYS = ("ffwd",)          # exe parts in every patched exe (fast-forward: Home
 # Option ids as variant keys use them, in manifest order (a dropdown contributes its choices).
 IDS = [c.split("=")[0] for o in OPTIONS for c in (o[5:] or [o[1]]) if c[0] != "="]
 EXE_OPTS = [i for i in IDS if set(PARTS.get(i, (i,))) <= set(P.EXE_PARTS)]
+DLL_OPTS = [i for i in IDS if i in ("reverb", "loops", "fps60", "sprites", "widescreen", "borderless", "window")]  # one DLL serves all
 DROPPED = {p for i in WITHOUT for p in PARTS.get(i, (i,))}
 assert sorted([p for i in EXE_OPTS for p in PARTS.get(i, (i,))] + list(ALWAYS)) == sorted(set(P.EXE_PARTS) - DROPPED)
 
@@ -141,11 +147,7 @@ def _variants(en):
         yield ("DAT\\" + f, ("content",), en(f), P.patch_text(en(f), msgs))
     for f in P.STORE:
         yield ("DAT\\" + f, ("content",), en(f), P.patch_store(en(f)))
-    dll = open(os.path.join(HERE, "reverb", "bof4_reverb.dll"), "rb").read()
-    dll_parts = [i for i in IDS if i in ("reverb", "loops", "fps60", "sprites", "widescreen")]  # same DLL serves all
-    for n in range(1, len(dll_parts) + 1):
-        for key in itertools.combinations(dll_parts, n):
-            yield ("bof4_reverb.dll", key, b"", dll)
+    yield ("bof4_reverb.dll", ("dll",), b"", open(os.path.join(HERE, "reverb", "bof4_reverb.dll"), "rb").read())
     for f, patch in P.IDENTIFY_DATS.items():
         if f != "INIT.DAT": yield ("DAT\\" + f, ("content",), en(f), patch(en(f)))
     assert IDS.index("content") < IDS.index("desc")
@@ -198,6 +200,7 @@ def manifest():
     assert not any("|" in s for o in OPTIONS for s in o)
     exe = open(config.CLEAN_EXE, "rb").read()
     lines.append("E " + sha(exe) + " " + " ".join(EXE_OPTS))   # untouched GOG exe; options the loader applies
+    lines.append("D " + " ".join(DLL_OPTS))                     # options that need bof4_reverb.dll
     for path, key, src, dst in build_variants():
         o = ops(src, dst)
         assert b"".join(src[a[1]:a[1] + a[2]] if a[0] == "C" else a[1] for a in o) == dst
@@ -241,7 +244,7 @@ def make_art(tmp):
 def main():
     os.makedirs(OUT, exist_ok=True)
     tmp = os.path.join(HERE, "build_tmp"); os.makedirs(tmp, exist_ok=True)
-    man = os.path.join(tmp, "manifest.gz")             # deflate: 8 MB -> 2 MB (15 identical DLL variants etc.)
+    man = os.path.join(tmp, "manifest.gz")             # deflate: 8 MB -> 2 MB (variants repeat much of the same data)
     with gzip.open(man, "wb", 9) as f: f.write(manifest().encode("utf-8"))
     banner, icon = make_art(tmp)
     exe = os.path.join(OUT, "BOF4_Rekindled.exe")
@@ -254,7 +257,7 @@ def main():
     if WITHOUT:                                        # README.txt without the left-out options' paragraphs
         lines, out, skip = open(os.path.join(HERE, "mod", "README.txt"), encoding="utf-8").read().split("\n"), [], False
         for l in lines:
-            if l.startswith("  - "): skip = any(l.startswith(f"  - {LABELS[i]}:") for i in WITHOUT)
+            if l.startswith("  - "): skip = any(l.startswith(f"  - {LABELS[i].rstrip(':')}") for i in WITHOUT)
             elif not l.startswith("    "): skip = False
             if not skip: out.append(l)
         open(os.path.join(OUT, "README.txt"), "w", encoding="utf-8", newline="").write("\n".join(out))

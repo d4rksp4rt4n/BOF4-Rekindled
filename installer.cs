@@ -102,10 +102,14 @@ class Installer : Form
     const string SteamExe = "86f401f951e05458c36de3a1fb90af833a31ed6c947c378600f1a3869cdbef6e";
     const string Ini = "BOF4_Rekindled.ini";
     string gogExe = "";                                   // manifest "E" line: the untouched GOG exe, the exe options
-    readonly HashSet<string> exeOpts = new HashSet<string>();
+    readonly HashSet<string> exeOpts = new HashSet<string>(), dllOpts = new HashSet<string>();   // "D": need the DLL
     static bool IsSteam(string game) { return Sha(File.ReadAllBytes(Path.Combine(game, "BOF4.exe"))) == SteamExe; }
     IEnumerable<IGrouping<string, Variant>> Files() { return variants.GroupBy(v => v.Path); }
-    static string IniText(IEnumerable<string> opts) { return "[loader]\r\noptions=" + string.Join(",", opts) + "\r\n"; }
+    static string IniText(IEnumerable<string> opts, string display)
+    {
+        return "[loader]\r\noptions=" + string.Join(",", opts) + "\r\n" +
+               (display == null ? "" : "\r\n[display]\r\nmode=" + display + "\r\n");   // read by bof4_reverb.dll
+    }
     static List<string> IniOptions(string game)
     {
         string p = Path.Combine(game, Ini);
@@ -314,6 +318,7 @@ class Installer : Form
                     var p = l.Split(' ');
                     gogExe = p[1]; exeOpts.UnionWith(p.Skip(2));
                 }
+                else if (l.StartsWith("D ")) dllOpts.UnionWith(l.Split(' ').Skip(1));
                 else if (l.StartsWith("F "))
                 {
                     var p = l.Split(' ');
@@ -379,6 +384,10 @@ class Installer : Form
             known.UnionWith(exeOpts);                         // exe options: the loader's list (none without it)
             if (installed.Contains("loader")) installed.UnionWith(IniOptions(game).Where(exeOpts.Contains));
         }
+        var displays = DisplayIds();                          // display mode: BOF4_Rekindled.ini (Run also sets dxcfg.ini)
+        known.UnionWith(displays);
+        string mode = IniDisplay(game);
+        if (displays.Contains(mode)) { installed.Add(mode); any = true; }
         if (any || older)
         {
             Defaults();
@@ -417,9 +426,14 @@ class Installer : Form
                                     "Reinstall the game files (GOG Galaxy: Verify / Repair), then run this again." +
                                     Environment.NewLine + "Nothing was changed.");
             var exeChosen = chosen.Where(exeOpts.Contains).ToList();
-            if (exeChosen.Count > 0) chosen.Add("loader");
-            string iniPath = Path.Combine(game, Ini), iniWant = exeChosen.Count > 0 ? IniText(exeChosen) : null;
+            string display = chosen.FirstOrDefault(DisplayIds().Contains);
+            if (chosen.Any(dllOpts.Contains)) chosen.Add("dll");
+            if (exeChosen.Count > 0 || chosen.Contains("dll")) chosen.Add("loader");   // the exe stub loads the DLL
+            string iniPath = Path.Combine(game, Ini);
+            string iniWant = exeChosen.Count > 0 || display != null ? IniText(exeChosen, display) : null;
             bool iniChange = iniWant != (File.Exists(iniPath) ? File.ReadAllText(iniPath) : null);
+            string dxPath = Path.Combine(game, "dxcfg.ini"), dxBak = Path.Combine(game, BackupDir, "dxcfg.ini");
+            string dxCur = File.Exists(dxPath) ? File.ReadAllText(dxPath) : null, dxWant = Dxcfg(dxCur, dxBak, display);
             foreach (var g in Files())
             {
                 string p = Path.Combine(game, g.Key), bak = Path.Combine(game, BackupDir, g.Key);
@@ -452,7 +466,7 @@ class Installer : Form
             if (dropOld) { File.Delete(oldLoader); Log("removed   version.dll (old loader)"); }
             foreach (var f in new[] { "BOF4_Uncut_EN.mem", "BOF4_Uncut_EN.log" })   // names before the rename
                 if (File.Exists(Path.Combine(game, f))) { File.Delete(Path.Combine(game, f)); Log("removed   " + f + " (old name)"); dropOld = true; }
-            if (plan.Count == 0 && !dropOld && !iniChange && exeState == 0)
+            if (plan.Count == 0 && !dropOld && !iniChange && dxWant == dxCur && exeState == 0)
             { Log("Nothing to change - the game already has exactly these options."); return; }
             if (exeState == 1)
             {
@@ -471,8 +485,16 @@ class Installer : Form
             if (iniChange)
             {
                 if (iniWant == null) File.Delete(iniPath); else File.WriteAllText(iniPath, iniWant);
-                Log(iniWant == null ? "removed   " + Ini : "options   " + Ini + ": " + string.Join(", ", exeChosen));
+                Log(iniWant == null ? "removed   " + Ini : "options   " + Ini + ": " + string.Join(", ", exeChosen.Concat(new[] { display }).Where(o => o != null)));
             }
+            if (dxWant != dxCur)
+            {
+                if (display != null && !File.Exists(dxBak))      // the game's own settings, "" = it had none (Steam)
+                { Directory.CreateDirectory(Path.GetDirectoryName(dxBak)); File.WriteAllText(dxBak, dxCur ?? ""); }
+                if (dxWant == null) File.Delete(dxPath); else File.WriteAllText(dxPath, dxWant);
+                Log(display == null ? "restored  dxcfg.ini" : "display   dxcfg.ini: presentation=windowed, display=desktop, scaling=fit");
+            }
+            if (display == null && File.Exists(dxBak)) File.Delete(dxBak);   // next time, back up the settings then
             Log(""); Log(chosen.Count == 0 ? "Done - original files restored." : "Done. Originals are kept in " + BackupDir + ".");
         }
         catch (UnauthorizedAccessException)
@@ -480,6 +502,67 @@ class Installer : Form
             Log("Windows refused to write to the game folder. Close the game, or run this installer as administrator.");
         }
         catch (Exception e) { Log("Error: " + e.Message); }
+    }
+
+    // Display mode (option "display"): borderless and window run GOG's ddraw wrapper in its windowed presentation at
+    // desktop size, scaled to fit (scaling=integer stretches the picture to the window). bof4_reverb.dll frames the
+    // window. dxcfg.ini keeps the user's other settings; the three keys go back to the backed-up values on restore.
+    string[] DisplayIds()
+    {
+        var o = options.FirstOrDefault(x => x[1] == "display");
+        return o == null ? new string[0] : Ids(o).Where(i => i.Length > 0).ToArray();
+    }
+    static string IniDisplay(string game)
+    {
+        string p = Path.Combine(game, Ini);
+        return File.Exists(p) ? IniGet(File.ReadAllText(p), "display", "mode") : null;
+    }
+    static readonly string[][] DxKeys = { new[] { "general", "presentation", "windowed" },
+        new[] { "general", "display", "desktop" }, new[] { "general", "scaling", "fit" } };
+    // the wrapper's settings as GOG ships them (the Steam version has no dxcfg.ini: exclusive fullscreen)
+    const string DxDefaults = "[general]\r\ndisplay=desktop\r\npresentation=windowed\r\naspect=enabled\r\nscaling=fit\r\n" +
+        "vsync=application\r\ngamma=1.0\r\n\r\n[enhancements]\r\nfiltering=application\r\nantialiasing=application\r\n\r\n" +
+        "[additional]\r\nfpslimit=0\r\nclipcursor=true\r\ndialogs=0\r\nsingleprimary=false\r\nwatchprimary=false\r\ndevlostwait=false\r\n";
+    static string Dxcfg(string cur, string bak, string display)       // the dxcfg.ini wanted (null: none)
+    {
+        string orig = File.Exists(bak) ? File.ReadAllText(bak) : cur ?? "";   // before this mod ("": none)
+        if (display == null && orig.Trim().Length == 0) return null;
+        string t = cur ?? orig;
+        foreach (var k in DxKeys) t = IniSet(t, k[0], k[1], IniGet(orig, k[0], k[1]));
+        if (display != null)
+        {
+            if (t.Trim().Length == 0) t = DxDefaults;
+            foreach (var k in DxKeys) t = IniSet(t, k[0], k[1], k[2]);
+        }
+        return t.Trim().Length == 0 ? null : t;
+    }
+    static string IniGet(string text, string sec, string key)
+    {
+        string cur = null;
+        foreach (var raw in text.Split('\n'))
+        {
+            string l = raw.Trim(); int eq = l.IndexOf('=');
+            if (l.StartsWith("[")) cur = l.Trim('[', ']').Trim();
+            else if (eq > 0 && string.Equals(cur, sec, StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(l.Substring(0, eq).Trim(), key, StringComparison.OrdinalIgnoreCase))
+                return l.Substring(eq + 1).Trim();
+        }
+        return null;
+    }
+    static string IniSet(string text, string sec, string key, string value)   // value null: remove the key
+    {
+        if (IniGet(text, sec, key) == value) return text;
+        var lines = text.Replace("\r\n", "\n").TrimEnd('\n').Split('\n').Where((l, i) => i > 0 || l.Length > 0).ToList();
+        int s = lines.FindIndex(l => string.Equals(l.Trim(), "[" + sec + "]", StringComparison.OrdinalIgnoreCase));
+        if (s < 0) { if (lines.Count > 0) lines.Add(""); lines.Add("[" + sec + "]"); s = lines.Count - 1; }
+        int e = s + 1;
+        while (e < lines.Count && !lines[e].TrimStart().StartsWith("[")) e++;
+        int k = lines.FindIndex(s + 1, e - s - 1, l => l.IndexOf('=') > 0 &&
+                    string.Equals(l.Substring(0, l.IndexOf('=')).Trim(), key, StringComparison.OrdinalIgnoreCase));
+        if (value == null) lines.RemoveAt(k);
+        else if (k >= 0) lines[k] = key + "=" + value;
+        else { while (e > s + 1 && lines[e - 1].Trim().Length == 0) e--; lines.Insert(e, key + "=" + value); }
+        return string.Join("\r\n", lines) + "\r\n";
     }
 
     static byte[] Build(byte[] src, Variant v)

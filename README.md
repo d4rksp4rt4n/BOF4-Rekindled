@@ -20,7 +20,8 @@ are experimental and off by default.
 | Enhancements (experimental) | 60 fps | The game runs at 30 fps; this draws an in-between frame for each one (camera and characters move smoothly). Scroll Lock switches it off and on while playing |
 | | Widescreen | At a 16:9 resolution the game stretches its 4:3 picture to the full width. This keeps the proportions right and shows more of the 3D scene at the sides instead; menus, text and the HUD stay in the centred 4:3 area, and movies play in 4:3 with black bars. Choose the resolution in the game: Camp → Settings → Screen adjust |
 | | Sprite depth scaling | Characters are fixed-size sprites while the 3D around them shrinks with distance, so a villager up the street looks like it grows next to the floor under it. This shrinks characters further away than the player like the 3D around them (the player and everyone closer keep their size). Insert switches between shrink only, full perspective and off while playing |
-| Always on | Fast-forward | Home switches the game speed between 1x, 2x, 3x and 4x while playing (shown in the window title). Music plays on at normal speed. Needs `bof4_reverb.dll`, which comes with Correct music loops, PlayStation reverb, 60 fps, Widescreen or Sprite depth scaling |
+| | Display mode | Exclusive fullscreen (the game's own), Borderless fullscreen or Window. Borderless covers the screen at the desktop's resolution without switching the display mode, so Alt-Tab is instant. Window is a framed window you can move, resize (it keeps the desktop's shape, so the picture keeps its own) and minimise; it remembers its size and place. Maximise it or press Alt+Enter for borderless fullscreen, Alt+Enter again for the window. The mouse is free in both. Sets GOG's `dxcfg.ini` (created on Steam, which has none); Restore puts it back |
+| Always on | Fast-forward | Home switches the game speed between 1x, 2x, 3x and 4x while playing (shown in the window title). Music plays on at normal speed. Needs `bof4_reverb.dll`, which comes with Correct music loops, PlayStation reverb, 60 fps, Widescreen, Sprite depth scaling or a Borderless or Window display mode |
 | Controller (experimental) | Start/Back as Start/Select | A controller's Start and Back (View/Select) buttons work as the PS1's Start and Select. The PC port leaves them on the stick clicks and its Key/Pad Setting screen can't move them. A new key setup also puts the camera on LB/RB and Change Rank on the right stick click. Button hints (the world map's Menu panel, battle's Menu and Enemy(s) labels, buttons named in help text, the PgUp/PgDn of list scrollbars) show keyboard keys even with a controller; with this their keycaps show the controller's button while you play with it (as on the PS1: face buttons as round dark buttons without a keycap, A, B, X, Y or ✕ ○ □ △ in their colours, or 1-4; the others as their name in the grey keycap: LB, L1…, as chosen under Button icons), and keys again once you press a key |
 | | Button icons | Numbers (original), Xbox or PlayStation. The game names controller buttons with circled numbers ①–⑩ on the Key/Pad Setting screen. Xbox and PlayStation show the buttons instead, styled like the PS1's own: the face buttons as round dark buttons, A, B, X, Y in green, red, blue and yellow, or ✕, ○, □, △ in blue, red, pink and green; the others as grey keys with LB, RB, View, Menu, LS, RS or L1, R1, Select, Start, L3, R3 |
 
@@ -62,6 +63,19 @@ Notes:
   ```
   Insert cycles shrink only, full and off while playing, starting from this setting; the window title shows
   the current mode.
+- **Window size and place:** the window is saved in `BOF4_reverb.ini` when you move or resize it:
+  ```ini
+  [window]
+  scale=2     ; first start only: 480 lines x scale high (fitted to the screen), centred
+  height=960  ; inner height; the width follows the desktop's shape
+  x=98
+  y=20
+  ```
+  Delete `height`, `x` and `y` to start centred at `scale` again.
+- **Stretched picture in GOG's own window mode:** GOG's `dxcfg.ini` window (`presentation=windowed` with a
+  `display=` size) stretches the picture to whatever size the window gets, and `scaling=integer` stretches it
+  to the whole window too. The Display mode option uses `display=desktop` and `scaling=fit` and keeps the window
+  at the desktop's shape instead, so the 4:3 (or widescreen 16:9) picture keeps its proportions.
 - **Controller Start/Back with an existing key setup:** the fix works with any `bof4.cfg`, but if your
   Key/Pad Setting has the camera (or anything else) on Back or Start, those buttons do both. Move it in
   Camp → Setting → Key/Pad Setting, e.g. the camera to LB/RB. Only a new `bof4.cfg` gets the new defaults.
@@ -83,6 +97,7 @@ did, where you were in the game, and, if possible, a save file.
 | **Controller Start/Back, button icons** | **New, experimental.** Icons checked in game on the Key/Pad Setting screen (both sets, normal and selected colours). Start/Back tested with an Xbox-order controller. Controller button hints tested with a real controller (Xbox set): the world map's Menu panels, battle's Menu and Enemy(s) labels and buttons named in help text, switching back to keys and forth to the pad. GOG's input wrapper reports pads in Xbox order, so other pads should show the right icons too; report a pad whose icons don't match its buttons |
 | PC port fixes (wobble), sprite depth scaling | **New.** Tested in North Chamba and Synesta. Known limit: the Tomb's translucent puzzle blocks still snap to whole pixels (their own renderer draws them in 2D and keeps no exact positions). Report rooms that still swim, or characters whose size looks wrong or jumps |
 | **PC port fixes (darkening effects), fast-forward** | **New.** Tested in game: Fou-Lu's sword swipe (white, as on the PS1) and fast-forward at every speed. Report an effect that looks different from the PS1 only with the option on, or anything that breaks at a higher speed |
+| **Display mode** | **New, experimental.** Tested on a 1920×1080 desktop at 4:3 and 16:9 game resolutions: resizing from the edges and corners, moving, maximising (goes borderless), minimise and restore, Alt-Tab, Alt+Enter both ways (also in a battle menu, where it doesn't confirm), Camp → Settings → Screen adjust, the intro movie, battles, 60 fps, widescreen and fast-forward; exclusive fullscreen unchanged. Installer Apply and Restore with GOG's `dxcfg.ini` (your own settings in it are kept) and without one (Steam). Not tested: several monitors, desktops that aren't 16:9, and a real Steam launch. Report a stretched picture, a window that won't resize or move, or a mouse that stays locked |
 | **Music loops (boss victory themes)** | **New.** Rendered from the PS1 music data; checked against Dragnier's PS1 recordings by ear and against the PC recordings of the normal versions (same pitch, tone curve and balance fitted). Report a boss victory that sounds wrong or loops badly |
 | **PlayStation sound effect volumes and stereo** | **New, experimental, off by default.** Volumes: the menu confirm checked by ear against the PS1. Stereo: the enemy death swoosh checked by ear in the game. The PS1 also sends the quiet voices to its reverb, which the PC doesn't do for effects |
 | **Exe changes in memory** | **New.** `BOF4.exe` stays untouched on GOG too: `dsound.dll` (forwarding sound to the system `dsound.dll`) applies the chosen options' exe changes in memory from `BOF4_Rekindled.mem`, before the game's code runs, and logs the result to `BOF4_Rekindled.log`; the installer lists the options in `BOF4_Rekindled.ini`. Tested on a clean GOG install: install, option changes, restore, and moving from an exe patched by an earlier version (Apply puts the original back) |
@@ -133,7 +148,7 @@ The loop analysis in `loops\` (only needed to regenerate `reverb\loops_table.h`)
 | `derive_scenes.py` | derives the scene redirects from the US PS1 disc and the Uncensored hack |
 | `installer.cs` | the GUI installer (WinForms) |
 | `steam\` | The loader (GOG and Steam): `dsound.dll` proxy (`bof4_loader.c`, no C runtime) that applies the chosen options' exe changes in memory; `mem_list.py` makes its patch list, one section per option (`build_mod.py` checks that every combination gives exactly `patch_exe`'s bytes) |
-| `reverb\` | `bof4_reverb.dll`: PS1 SPU reverb (`bof4_reverb.c`), loop engine (`loops.c`, `loops_table.h`), 60 fps interpolation (`fps60.c`; built with `/DFPS_TEST` it is an offline tester for frame captures), sprite depth scaling (`sprites.c`) and widescreen (`widescreen.c`) |
+| `reverb\` | `bof4_reverb.dll`: PS1 SPU reverb (`bof4_reverb.c`), loop engine (`loops.c`, `loops_table.h`), 60 fps interpolation (`fps60.c`; built with `/DFPS_TEST` it is an offline tester for frame captures), sprite depth scaling (`sprites.c`), widescreen (`widescreen.c`) and the window of the Display mode option (`window.c`) |
 | `loops\` | analysis that derives loop points from the PS1 sequences and the PC recordings |
 | `lzhuf.py` | codec for the PC DAT files' compressed chunks |
 | `art\` | installer artwork (see credits) |
@@ -209,6 +224,16 @@ The loop analysis in `loops\` (only needed to regenerate `reverb\loops_table.h`)
 - **Fast-forward** (`reverb\fps60.c`, through the present hook): the frame limiter's ms table (0x952998) is divided by
   the speed and only every speed-th frame is presented (presents wait for the vertical blank); the others clear Z as
   the present would. Music streams by its own clock.
+- **Display mode** (installer, `reverb\window.c`): GOG's ddraw wrapper (also on Steam) reads `dxcfg.ini`. Borderless and
+  Window set `presentation=windowed`, `display=desktop`, `scaling=fit`: the game's window is then a popup covering
+  the screen and the wrapper letterboxes the picture into a desktop-sized buffer, stretched to the window. So the
+  picture is right as long as the window has the desktop's shape. Window mode subclasses the game's window from the
+  present hook: a normal frame, `WM_SIZING` held at the desktop's shape, maximise and Alt+Enter switching to the
+  popup and back, a resolution change (which makes it a popup again) framed again. The wrapper captures and clips
+  the mouse to the picture (also with `clipcursor=false`), so the frame would get no clicks: while framed and in
+  front, the DLL releases both. The keyboard device's `GetDeviceState` hides Enter while Alt is down, so Alt+Enter
+  doesn't also confirm. The installer keeps the original `dxcfg.ini` in the backup folder (an empty file if there was
+  none) and Restore resets just those three keys from it.
 - **Widescreen** (`reverb\widescreen.c`): the game scales the PS1's 320×240 picture to the chosen resolution, so at
   16:9 everything is a third too wide. Right before each frame is drawn, the DLL squeezes it back to 4:3 proportions
   around the centre; the 3D scene then fills the sides. For that the exe draws what the PS1 left out:
