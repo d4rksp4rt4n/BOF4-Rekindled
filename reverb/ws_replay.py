@@ -71,6 +71,7 @@ def build(src_text, name):
     d = os.path.join(OUT, name); os.makedirs(d, exist_ok=True)
     s = src_text.replace("\r\n", "\n")
     s = s.replace("#define ROWS_VARS 0x6A7FF0", "#define ROWS_VARS ((size_t)g_rowvars)")   # older versions have none
+    s = s.replace("#define PAGE_REDO   1", "#define PAGE_REDO   0")                       # no frame buffer copy here
     if "#define BUF_VARS 0x6A7C60" in s:                     # the buffers' addresses in the exe's variables
         s = sub(s, "#define BUF_VARS 0x6A7C60", "#define BUF_VARS ((size_t)g_bufvars)")
     else:

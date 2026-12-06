@@ -159,9 +159,12 @@ rep("#include <stdlib.h>\n", "#include <stdlib.h>\n#include <stdio.h>\nstatic FI
 rep("        return 0;\n    while (c < end && vi < nv) {",          # wide_classify: once per real frame
     "        return 0;\n" + INIT +
     "    g_dbg_w = rect[2] - rect[0]; g_dbg_h = rect[3] - rect[1];   /* the screenshots' size */\n"
-    "    { int k = GetAsyncKeyState(VK_F8) & 0x8000, press = (k && !g_dk) || g_dbg_one; static int set, on, snap; char p[64];\n"
-    "      if (k && !g_dk) on ^= 1;\n"
-    "      if ((on || g_dbg_one || GetFileAttributesA(\"ws_dump.on\") != INVALID_FILE_ATTRIBUTES) && set < 3000) { sprintf(p, \"ws_dump%04d.txt\", set++); g_dbg = fopen(p, \"w\");\n"
+    "    { int k = GetAsyncKeyState(VK_F8) & 0x8000, press = (k && !g_dk) || g_dbg_one; static int set, on, snap, ses, cnt; char p[64];\n"
+    "      if (k && !g_dk && (on ^= 1)) ses++, cnt = 0;      /* each F8 on..off: its own set ws_dumpSS_NNNN, the last 3000 frames */\n"
+    "      if (on) sprintf(p, \"ws_dump%02d_%04d.txt\", ses, cnt++ % 3000);\n"
+    "      else if (g_dbg_one || GetFileAttributesA(\"ws_dump.on\") != INVALID_FILE_ATTRIBUTES) sprintf(p, \"ws_dump%04d.txt\", set++ % 10000);\n"
+    "      else p[0] = 0;\n"
+    "      if (p[0]) { g_dbg = fopen(p, \"w\");\n"
     "        if (g_dbg) fprintf(g_dbg, \"rect %d %d %d %d nv %d bad %d\\n\", rect[0], rect[1], rect[2], rect[3], nv, g_bad);\n"
     "        if (g_dbg) fprintf(g_dbg, \"fishing %d\\nstate %d %d %d\\n\", fishing(),\n"
     "          MEM(u8, PROG_ID), MEM(u8, 0xB5300D), MEM(u8, 0xB56667)); }\n"
@@ -169,8 +172,10 @@ rep("        return 0;\n    while (c < end && vi < nv) {",          # wide_class
     "        if ((m = fopen(p, \"wb\"))) { fwrite((void *)0x6A8000, 1, 0x8BE000 - 0x6A8000, m);\n"
     "          fwrite((void *)0x8D4000, 1, 0xC78000 - 0x8D4000, m); fclose(m); }\n"
     "        g_dbg_shot = snap; g_dbg_w = rect[2] - rect[0]; g_dbg_h = rect[3] - rect[1];   /* saved at the next present */\n"
-    "        wsprintfA(b, \"F8: %s at ws_dump%04d.txt, ws_mem%02d.bin, ws_shot%02d.bmp\", g_dbg_one ? \"one frame\" : on ? \"dumps on\" : \"dumps off\",\n"
-    "                  set - (on || g_dbg_one), snap, snap);\n"
+    "        if (on) wsprintfA(b, \"F8: dumps on, set ws_dump%02d_NNNN.txt; ws_mem%02d.bin, ws_shot%02d.bmp\", ses, snap, snap);\n"
+    "        else if (g_dbg_one) wsprintfA(b, \"F8: one frame at ws_dump%04d.txt, ws_mem%02d.bin, ws_shot%02d.bmp\", (set - 1) % 10000, snap, snap);\n"
+    "        else wsprintfA(b, \"F8: dumps off, set %02d: %d frames (%s); ws_mem%02d.bin, ws_shot%02d.bmp\", ses, cnt,\n"
+    "                       cnt > 3000 ? \"kept the last 3000, oldest is the one after the last written\" : \"all kept\", snap, snap);\n"
     "        crash_log(b); snap++; }\n"
     "      g_dk = k; g_dbg_one = 0; }\n"
     "    while (c < end && vi < nv) {")

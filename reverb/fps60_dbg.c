@@ -18,12 +18,19 @@
  *  - 2D (UI, map layers): matched to N-1 by texture, UVs and colour, nearest and unambiguous only, one to
  *    one; a layer moving as one lends its motion to tiles that disagree; UI that jumps is not blended.
  *  - finally, vertices shared by neighbouring primitives get one move (no cracks).
+ * With widescreen the in-between frame is laid out by frame N's widescreen decisions (wide_hold), not judged anew.
  * No in-between frame (N is simply shown twice, as before) on: not consecutive logic frames, VSync count
  * != 2, a camera cut, projection/scale changes, or when too few primitives match.
  * Scroll Lock switches the in-between frames off/on. BOF4_reverb.ini [fps60]: log=1 (BOF4_fps60.log),
- * dump=1 (Pause writes the last 32 frames to fps60_dump\ for fps60_test).
+ * dump=1 (Pause writes the last 32 frames to fps60_dump\ for fps60_test), method=2 (in development: the batch's
+ * vertices are traced back to the GTE projections that made them, fps60_gte.c, and 3D objects then move by their
+ * own GTE transforms, interpolated, over the in-between frame above; the rest stays as above; dump=1 records too).
+ * The present hook also serves the fast-forward option (Home: 1x-4x, see ff_poll), with or without 60 fps.
  *
- * FPS_TEST builds an offline tester that replays those dumps (or bof4_diag's): .psxseg + .data snapshots. */
+ * FPS_TEST builds an offline tester that replays those dumps (or bof4_diag's): .psxseg + .data snapshots, and the
+ * _prov.bin of each frame when there is one (GTE records, packets and the batch itself). fps60_test <dir> <set> <fA>
+ * <fB> [t] [out.bin] [2] makes an in-between frame (2: with method 2, from fB's _prov.bin; fA = fB - 1); fps60_test <dir> <set> cov reports how much of each frame the GTE
+ * records explain; fps60_test selftest checks the linking on a made-up batch. */
 #include <windows.h>
 #include <math.h>
 #include <string.h>
@@ -32,9 +39,10 @@
 
 typedef unsigned char u8; typedef unsigned int u32;
 
-#ifdef FPS_TEST
-#define VTX_BASE 0xA7C1D0
-#define CMD_BASE 0xA758B8
+#ifdef FPS_TEST                /* the dump's own batch addresses when it carries the batch (fps60_gte.c), else the game's */
+static u32 g_tvb = 0xA7C1D0, g_tcb = 0xA758B8, g_tnv, g_tnc; static u8 *g_tv, *g_tc;
+#define VTX_BASE g_tvb
+#define CMD_BASE g_tcb
 #else                          /* with widescreen the exe reads the buffers' addresses from variables (widescreen.c) */
 #define BUF_VARS 0x6A7C60
 #define VTX_BASE (MEM(u8, FEATURES) & 2 ? MEM(u32, BUF_VARS) : 0xA7C1D0u)
@@ -73,7 +81,11 @@ typedef unsigned char u8; typedef unsigned int u32;
 
 #ifdef FPS_TEST
 static u8 *g_ram;              /* dump: .psxseg (0x6A8000, 0x216000) then .data (0x8D4000) */
-static u8 *gmem(u32 a) { return g_ram + (a < 0x8BE000 ? a - 0x6A8000 : 0x216000 + a - 0x8D4000); }
+static u8 *gmem(u32 a) {
+    if (g_tv && a >= g_tvb && a - g_tvb < g_tnv * 32) return g_tv + (a - g_tvb);
+    if (g_tc && a >= g_tcb && a - g_tcb < g_tnc) return g_tc + (a - g_tcb);
+    return g_ram + (a < 0x8BE000 ? a - 0x6A8000 : 0x216000 + a - 0x8D4000);
+}
 #else
 static u8 *gmem(u32 a) { return (u8 *)(size_t)a; }
 #endif
@@ -586,6 +598,8 @@ static int fps_mid(const Frame *P, const Frame *N, Vtx *out, float t, Stats *s) 
     return 1;
 }
 
+#include "fps60_gte.c"       /* method 2: provenance of the batch's vertices */
+
 #ifndef FPS_TEST
 /* ---------------------------------------------------------------- in the game */
 /* Pacing: the game's limiter (0x60C550) waits on GetTickCount for n x [ms table] per frame, and the table
@@ -594,11 +608,41 @@ static int fps_mid(const Frame *P, const Frame *N, Vtx *out, float t, Stats *s) 
  * exactly n vblanks (QueryPerformanceCounter) and the in-between frame goes out halfway. */
 #define VBLANK_MS (1000.0 / 60)
 #define MS_TABLE  0x952998
+#define DEADLINE  0xB40984     /* the limiter's next frame time (GetTickCount), advanced by n x table each frame */
+#define DIK_STATE 0xABC284     /* the game's DirectInput keyboard state */
+#define DIK_HOME  0xC7         /* not numpad 7 (0x47, a diagonal), which reads as VK_HOME with Num Lock off */
+#define DEVICE    0xABC200     /* IDirect3DDevice7* */
+#define CLR_COLOR 0xABC204
+#define CLR_TARGET 0xBBFB18    /* PRESENT also clears the render target when set */
+
+/* Fast-forward (option "ffwd", feature bit 2): Home cycles 1x, 2x, 3x, 4x. The limiter's ms table is divided by the
+ * speed, so game logic, animation and timers run that much faster; music streams by its own clock and plays on
+ * normally. Presents wait for the vertical blank, so only every speed-th frame is presented (the others are drawn,
+ * and Z is cleared as PRESENT would); no in-between frames meanwhile. The window title shows the speed. */
+static int g_speed = 1, g_ff_key, g_ff_n;
+static u32 g_ms_orig[4];
+void bof4_title(int slot, const char *text);                /* sprites.c */
+void window_tick(void);                                     /* window.c */
+
+static void ff_poll(void) {
+    int key = MEM(u8, DIK_STATE + DIK_HOME) & 0x80, i;
+    char t[40];
+    if (key && !g_ff_key) {
+        g_speed = g_speed % 4 + 1;
+        for (i = 0; i < 4; i++)
+            MEM(u32, MS_TABLE + 4 * i) = g_speed > 1 ? (g_ms_orig[i] + g_speed / 2) / g_speed : MEM(u8, FEATURES) & 1 ? 16 : g_ms_orig[i];
+        MEM(u32, DEADLINE) = GetTickCount();                /* no catching up with the old schedule, or racing ahead */
+        wsprintfA(t, "speed %dx", g_speed);
+        bof4_title(1, g_speed > 1 ? t : "");
+    }
+    g_ff_key = key;
+}
 
 static Frame g_fr[2]; static int g_cur;
 static Vtx *g_mid; static int g_cap_mid;
 static Stats g_st;
-static int g_on = 1, g_key_prev, g_log, g_off_n, g_late_n, g_dump, g_dump_key, g_dump_set;
+static int g_on = 1, g_key_prev, g_log, g_off_n, g_late_n, g_dump, g_dump_key, g_dump_set, g_method = 1;
+static double g_cyc_ms;                         /* rdtsc cycles per ms (the hooks' cost) */
 static LARGE_INTEGER g_qf;
 static double g_sched, g_frame = 2 * VBLANK_MS, g_t_log, g_off_sum, g_off_max, g_late;   /* ms */
 static char g_logpath[MAX_PATH], g_dumpdir[MAX_PATH];
@@ -608,12 +652,15 @@ static char g_logpath[MAX_PATH], g_dumpdir[MAX_PATH];
 #define DUMP_N   32
 #define WIN_LO   0x96DA70
 #define WIN_HI   0xBBFAC8
-static u8 *g_ring[DUMP_N]; static Frame g_ring_hdr[DUMP_N]; static int g_ring_pos, g_ring_n;
+static u8 *g_ring[DUMP_N], *g_ring_pv[DUMP_N]; static size_t g_ring_pvcap[DUMP_N], g_ring_pvlen[DUMP_N];
+static Frame g_ring_hdr[DUMP_N]; static int g_ring_pos, g_ring_n;
 static void ring_add(const Frame *f) {
     int i = g_ring_pos;
     if (!g_ring[i] && !(g_ring[i] = malloc(WIN_HI - WIN_LO))) return;
     memcpy(g_ring[i], (void *)WIN_LO, WIN_HI - WIN_LO);
     g_ring_hdr[i] = *f;
+    g_ring_pvlen[i] = 0;
+    if (g_prov) g_ring_pv[i] = prov_pack(g_ring_pv[i], &g_ring_pvcap[i], &g_ring_pvlen[i]);
     g_ring_pos = (i + 1) % DUMP_N; if (g_ring_n < DUMP_N) g_ring_n++;
 }
 static void ring_write(void) {
@@ -636,6 +683,8 @@ static void ring_write(void) {
             fwrite(zero, 1, 0x8D4000 + 0x3A4000 - WIN_HI, o);
             fclose(o);
         }
+        sprintf(path, "%s\\s%02d_f%d_prov.bin", g_dumpdir, g_dump_set, k);
+        if (g_ring_pvlen[i] && (o = fopen(path, "wb")) != 0) { fwrite(g_ring_pv[i], 1, g_ring_pvlen[i], o); fclose(o); }
     }
 }
 
@@ -646,14 +695,22 @@ static void init(void) {
     char ini[MAX_PATH], *p; int i;
     if (g_qf.QuadPart) return;
     QueryPerformanceFrequency(&g_qf); g_t_log = now_ms();
+    for (i = 0; i < 4; i++) g_ms_orig[i] = MEM(u32, MS_TABLE + 4 * i);
     if (MEM(u8, FEATURES) & 1) for (i = 0; i < 4; i++) MEM(u32, MS_TABLE + 4 * i) = 16;
     GetModuleFileNameA(NULL, ini, MAX_PATH);
     if ((p = strrchr(ini, '\\')) != 0) {
         strcpy(p + 1, "BOF4_reverb.ini");
         g_log = GetPrivateProfileIntA("fps60", "log", 0, ini);
         g_dump = GetPrivateProfileIntA("fps60", "dump", 0, ini);
+        g_method = GetPrivateProfileIntA("fps60", "method", 1, ini);
         strcpy(g_logpath, ini); strcpy(g_logpath + (p + 1 - ini), "BOF4_fps60.log");
         strcpy(g_dumpdir, ini); strcpy(g_dumpdir + (p + 1 - ini), "fps60_dump");
+    }
+    if ((g_dump || g_method == 2) && prov_install()) {            /* recording (method 2, and dumps) */
+        unsigned __int64 c = __rdtsc(); double t = now_ms();
+        Sleep(20);
+        g_cyc_ms = (__rdtsc() - c) / (now_ms() - t);
+        g_prov = 1;
     }
 }
 
@@ -667,8 +724,10 @@ static void log_stats(void) {
                 g_on ? "on " : "off", g_st.frames, g_st.mid, g_st.skip_seq, g_st.skip_cut, g_st.skip_match, g_st.cam_static,
                 g_st.moved, g_st.cam_only, g_st.flat_moved, g_st.flat_still, g_st.flat_shift, g_st.flat_none, g_st.welded, g_frame,
                 g_off_n ? g_off_sum / g_off_n : 0, g_off_max, g_late_n, g_late_n ? g_late / g_late_n : 0);
+        if (g_prov) pstats_print(f, &g_ps, "    ");
         fclose(f);
     }
+    memset(&g_ps, 0, sizeof g_ps);
     memset(&g_st, 0, sizeof g_st); g_off_sum = g_off_max = g_late = 0; g_off_n = g_late_n = 0;
 }
 
@@ -783,6 +842,19 @@ __declspec(dllexport) int __cdecl bof4_fps_present(int a) {
     if (g_dbg_shot >= 0 && !g_dskip) dbg_shot();
     if (g_ab && !g_dskip) dbg_ab();
     if (g_dff || g_dskip) { g_sched = 0; return g_dskip ? 0 : ((int(__cdecl *)(int))PRESENT)(a); }
+    window_tick();
+    if (MEM(u8, FEATURES) & 4) ff_poll();
+    if (g_speed > 1) {                                  /* the limiter paces; present every speed-th frame */
+        g_sched = 0;                                    /* 60 fps pacing restarts at 1x */
+        if (++g_ff_n % g_speed == 0) return ((int(__cdecl *)(int))PRESENT)(a);
+        {
+            void *dev = MEM(void *, DEVICE);
+            if (dev) (*(HRESULT (__stdcall **)(void *, DWORD, void *, DWORD, DWORD, float, DWORD))(*(u8 **)dev + 0x28))
+                (dev, 0, NULL, 2 | (MEM(u8, CLR_TARGET) && !a), MEM(u32, CLR_COLOR), 1.0f, 0);   /* Clear: Z (+ target) */
+        }
+        return 0;
+    }
+    if (!(MEM(u8, FEATURES) & 1)) return ((int(__cdecl *)(int))PRESENT)(a);   /* fast-forward only, at 1x */
     n = MEM(u32, VSYNC_N);
     if (n < 1) n = 1; if (n > 8) n = 8;
     g_frame = n * VBLANK_MS;
@@ -797,6 +869,7 @@ __declspec(dllexport) int __cdecl bof4_fps_present(int a) {
 
 /* the screen pass of the frame flush (0x40AC03); also the widescreen option's, with or without 60 fps */
 void wide_exec(void *surf, int *rect, int flag);             /* widescreen.c */
+void wide_hold(int *rect);                                   /* the in-between frame judged as the real one */
 static void exec(void *surf, void *rect, int flag) {
     if (MEM(u8, FEATURES) & 2) wide_exec(surf, rect, flag);
     else ((void (__cdecl *)(void *, void *, int))EXEC)(surf, rect, flag);
@@ -805,11 +878,12 @@ __declspec(dllexport) void __cdecl bof4_fps_screen(void *surf, void *rect, int f
     Frame *N = &g_fr[g_cur], *P = &g_fr[g_cur ^ 1];
     int key = GetAsyncKeyState(VK_SCROLL) & 0x8000;          /* Scroll Lock: in-between frames off/on */
     if ((g_dskip = dbg_gate()) != 0) return;
-    if (!(MEM(u8, FEATURES) & 1)) { exec(surf, rect, flag); return; }
+    if (!(MEM(u8, FEATURES) & 1) || g_speed > 1) { if (g_prov) prov_next(); exec(surf, rect, flag); return; }
     init();
     if (key && !g_key_prev) g_on ^= 1;
     g_key_prev = key;
     capture(N);
+    prov_frame(N, g_cyc_ms);
     if (g_dump) {
         int dk = GetAsyncKeyState(VK_PAUSE) & 0x8000;
         ring_add(N);
@@ -823,6 +897,8 @@ __declspec(dllexport) void __cdecl bof4_fps_screen(void *surf, void *rect, int f
     }
     if (N->valid && g_on && !g_dff && grow((void **)&g_mid, &g_cap_mid, N->nv + 1, sizeof(Vtx)) && fps_mid(P, N, g_mid, 0.5f, &g_st)) {
         double o;
+        if (g_method == 2 && g_prov) prov_mid_frame(N, g_mid);
+        if (MEM(u8, FEATURES) & 2) wide_hold(rect);              /* (while the batch is still the real frame's) */
         memcpy((void *)VTX_BASE, g_mid, (size_t)N->nv * sizeof(Vtx));
         exec(surf, rect, flag);
         if (g_sched > 0) wait_until(g_sched + g_frame * 0.5);
@@ -830,6 +906,7 @@ __declspec(dllexport) void __cdecl bof4_fps_screen(void *surf, void *rect, int f
         o = now_ms() - g_sched; g_off_sum += o; g_off_n++; if (o > g_off_max) g_off_max = o;
         memcpy((void *)VTX_BASE, N->v, (size_t)N->nv * sizeof(Vtx));
     }
+    if (g_prov) prov_next();
     exec(surf, rect, flag);
     g_cur ^= 1;
     log_stats();
@@ -843,14 +920,122 @@ static u8 *load(const char *path) {
     fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
     b = malloc(n); fread(b, 1, n, f); fclose(f); return b;
 }
+/* the set's provenance next to a frame (fps60_gte.c), if it has one: also gives the dump's own batch */
+static u8 *g_pvbuf; static Prov g_pv; static int g_has_pv;
+static void load_frame(const char *dir, const char *set, int f) {
+    char p[512]; FILE *h; long n;
+    sprintf(p, "%s\\s%s_f%d_prov.bin", dir, set, f);
+    free(g_pvbuf); g_pvbuf = 0; g_has_pv = 0; g_tv = g_tc = 0; g_tvb = 0xA7C1D0; g_tcb = 0xA758B8;
+    if ((h = fopen(p, "rb")) != 0) {
+        fseek(h, 0, SEEK_END); n = ftell(h); fseek(h, 0, SEEK_SET);
+        g_pvbuf = malloc(n); fread(g_pvbuf, 1, n, h); fclose(h);
+        if ((g_has_pv = prov_unpack(g_pvbuf, n, &g_pv)) != 0 && g_pv.nv) {
+            g_tvb = g_pv.vbase; g_tnv = g_pv.nv; g_tv = g_pv.vtx; g_tcb = g_pv.cbase; g_tnc = g_pv.nc; g_tc = g_pv.cmd;
+        }
+    }
+    sprintf(p, "%s\\s%s_f%d_ram.bin", dir, set, f);
+    free(g_ram); g_ram = load(p);
+}
+/* fps60_test <dir> <set> cov: how much of each frame's batch the GTE records explain */
+static int cmp_cnt(const void *a, const void *b) { return ((const int *)b)[1] - ((const int *)a)[1]; }
+static int coverage(const char *dir, const char *set) {
+    static Frame F; static int caller[4096][2], code[256][2];     /* linked vertices per caller; unlinked per packet code */
+    PStats all = {0}; char p[512]; int f, i, k, nf = 0, ncaller = 0;
+    for (f = 0; f < 64; f++) {
+        PStats s = {0}; u8 *kind; int *rec, pi = -1;
+        sprintf(p, "%s\\s%s_f%d_ram.bin", dir, set, f);
+        if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) continue;
+        load_frame(dir, set, f);
+        if (!g_has_pv) { printf("f%d: no provenance (dumped without the recording: [fps60] dump=1 of an older DLL)\n", f); continue; }
+        if (!capture(&F)) { printf("f%d: capture failed\n", f); continue; }
+        kind = malloc(F.nv + 1); rec = malloc((F.nv + 1) * sizeof(int));
+        prov_link(g_pv.g, g_pv.pk, g_pv.npk, F.v, F.nv, VTX_BASE, F.sx, F.sy, kind, rec, &s);
+        for (i = 0; i < g_pv.g[0].nr; i++) s.bad += g_pv.g[0].r[i].bad;
+        s.recs = g_pv.g[0].nr; s.frames = 1;
+        printf("f%-2d counter %u: %d vertices, %d packets, records %d (+%d older), GTE states %d\n", f, F.counter, F.nv,
+               g_pv.npk, g_pv.g[0].nr, g_pv.g[1].nr, g_pv.g[0].nm);
+        pstats_print(stdout, &s, "    ");
+        for (i = 0; i < F.nv; i++) {
+            while (pi + 1 < g_pv.npk && (int)(g_pv.pk[pi + 1].vtx - VTX_BASE) / 32 <= i) pi++;
+            if (kind[i] == L_NONE || kind[i] == L_AMBIG) { if (pi >= 0) code[g_pv.pk[pi].lc & 0xFF][1]++; }
+            else {
+                u32 ret = g_pv.g[rec[i] >> 24].r[rec[i] & 0xFFFFFF].ret;
+                for (k = 0; k < ncaller && (u32)caller[k][0] != ret; k++);
+                if (k == ncaller && ncaller < 4096) { caller[k][0] = (int)ret; caller[k][1] = 0; ncaller++; }
+                if (k < ncaller) caller[k][1]++;
+            }
+        }
+        for (k = 0; k < C_N; k++) for (i = 0; i < 4; i++) all.n[k][i] += s.n[k][i];
+        all.nopkt += s.nopkt; all.gen_old += s.gen_old; all.recs += s.recs; all.bad += s.bad; all.frames++;
+        free(kind); free(rec); nf++;
+    }
+    if (!nf) return 1;
+    printf("\nset %s, all frames:\n", set); pstats_print(stdout, &all, "  ");
+    qsort(caller, ncaller, sizeof caller[0], cmp_cnt);
+    printf("  linked vertices by caller (return address):");
+    for (k = 0; k < ncaller && k < 16; k++) printf(" %06X:%d", caller[k][0], caller[k][1]);
+    for (k = 0; k < 256; k++) code[k][0] = k;
+    qsort(code, 256, sizeof code[0], cmp_cnt);
+    printf("\n  unlinked/ambiguous vertices by packet code:");
+    for (k = 0; k < 256 && code[k][1]; k++) printf(" %02X:%d", code[k][0], code[k][1]);
+    printf("\n");
+    return 0;
+}
+/* fps60_test <dir> <set> links <f> <out.bin>: each batch vertex's link (u8 kind, pad[3], int generation << 24 | record),
+   for looking at a frame with tools (the records, packets and batch are in the frame's _prov.bin) */
+static int links(const char *dir, const char *set, int f, const char *out) {
+    static Frame F; PStats s = {0}; u8 *kind; int *rec, i; FILE *o;
+    load_frame(dir, set, f);
+    if (!g_has_pv || !capture(&F) || !(o = fopen(out, "wb"))) { printf("f%d: no provenance or capture failed\n", f); return 1; }
+    kind = malloc(F.nv + 1); rec = malloc((F.nv + 1) * sizeof(int));
+    prov_link(g_pv.g, g_pv.pk, g_pv.npk, F.v, F.nv, VTX_BASE, F.sx, F.sy, kind, rec, &s);
+    for (i = 0; i < F.nv; i++) { u32 k = kind[i]; fwrite(&k, 4, 1, o); fwrite(&rec[i], 4, 1, o); }
+    fclose(o); free(kind); free(rec);
+    return 0;
+}
+/* fps60_test selftest: prov_link on a made-up batch (one vertex per link kind) */
+static int selftest(void) {
+    static GMat m[2]; static GRec r[5]; static GPkt pk[2]; Vtx v[5]; u8 kind[5]; int rec[5], i, ok;
+    Gen g[2] = {{0}}; PStats st = {0};
+    static const u8 want[5] = {L_ADDR, L_VALUE, L_AMBIG, L_NONE, L_VALUE};
+    m[1].H = 1;                                         /* two different GTE states */
+    memset(v, 0, sizeof v);
+    for (i = 0; i < 5; i++) { v[i].x = 2.0f * (10 + 7 * i); v[i].y = 3.0f * 20; v[i].z = 0.5f; v[i].rhw = 0.5f; }
+    v[4].x = 2.0f * 45.25f;                             /* an extended packet's float */
+    r[0].fx = 10.4f; r[0].fy = 20.9f; r[0].dst[0] = 0x1008;              /* int16 store into packet 0 */
+    r[1].fx = 17.0f; r[1].fy = 20.0f;                                     /* same value, stored elsewhere */
+    r[2].fx = 24.5f; r[2].fy = 20.5f; r[3] = r[2]; r[3].mat = 1;          /* two different sources fit */
+    r[4].fx = 45.25f; r[4].fy = 20.0f; r[4].flt = 1;
+    g[0].r = r; g[0].nr = 5; g[0].m = m; g[0].nm = 2;
+    pk[0].pkt = 0x1000; pk[0].vtx = 0x100000; pk[0].lc = 6 << 8 | 0x24;   /* vertices 0-2 */
+    pk[1].pkt = 0x2000; pk[1].vtx = 0x100000 + 3 * 32; pk[1].lc = 6 << 8 | 0x24;
+    prov_link(g, pk, 2, v, 5, 0x100000, 2.0f, 3.0f, kind, rec, &st);
+    for (ok = 1, i = 0; i < 5; i++) { printf("vertex %d: kind %d (want %d) rec %d\n", i, kind[i], want[i], rec[i]); ok &= kind[i] == want[i]; }
+    printf(ok ? "selftest ok\n" : "selftest FAILED\n");
+    return !ok;
+}
+
 int main(int argc, char **argv) {
     static Frame A, B; Stats s = {0}; char p[512]; Vtx *out; int r, i; float t = argc > 5 ? (float)atof(argv[5]) : 0.5f;
     double sum = 0; int cnt = 0, near1 = 0;
-    if (argc < 5) { printf("fps60_test <diag dir> <set> <fA> <fB> [t] [out.bin]\n"); return 1; }
-    sprintf(p, "%s\\s%s_f%s_ram.bin", argv[1], argv[2], argv[3]); g_ram = load(p); capture(&A);
-    sprintf(p, "%s\\s%s_f%s_ram.bin", argv[1], argv[2], argv[4]); g_ram = load(p); capture(&B);
+    if (argc == 2 && !strcmp(argv[1], "selftest")) return selftest();
+    if (argc == 4 && !strcmp(argv[3], "cov")) return coverage(argv[1], argv[2]);
+    if (argc == 6 && !strcmp(argv[3], "links")) return links(argv[1], argv[2], atoi(argv[4]), argv[5]);
+    if (argc < 5) { printf("fps60_test <diag dir> <set> <fA> <fB> [t] [out.bin] [method]  |  fps60_test <dir> <set> cov  |  "
+                           "fps60_test <dir> <set> links <f> <out.bin>  |  fps60_test selftest\n"); return 1; }
+    load_frame(argv[1], argv[2], atoi(argv[3])); capture(&A);
+    load_frame(argv[1], argv[2], atoi(argv[4])); capture(&B);
+    (void)p;
     out = malloc((B.nv + 1) * sizeof(Vtx));
     r = fps_mid(&A, &B, out, t, &s);
+    if (r && argc > 7 && atoi(argv[7]) == 2) {             /* method 2 on top: needs fB's _prov.bin (fA = fB - 1) */
+        PStats ps = {0}; u8 *kind = malloc(B.nv + 1); int *rec = malloc((B.nv + 1) * sizeof(int));
+        if (!g_has_pv) { printf("f%s: no provenance\n", argv[4]); return 1; }
+        prov_link(g_pv.g, g_pv.pk, g_pv.npk, B.v, B.nv, VTX_BASE, B.sx, B.sy, kind, rec, &ps);
+        prov_mid(g_pv.g, kind, rec, &B, t, out, &ps);
+        pstats_print(stdout, &ps, "");
+        free(kind); free(rec);
+    }
     printf("set %s f%s->f%s t=%.2f: %s  prims %d (A %d)  cam %ld moved %ld cam-only %ld | flat moved %ld still %ld shift %ld none %ld welded %ld | skip seq %d cut %d match %d\n",
            argv[2], argv[3], argv[4], t, r ? "MID" : "no mid", B.np, A.np, s.cam_static, s.moved, s.cam_only,
            s.flat_moved, s.flat_still, s.flat_shift, s.flat_none, s.welded, s.skip_seq, s.skip_cut, s.skip_match);
