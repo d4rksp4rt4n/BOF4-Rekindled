@@ -29,7 +29,10 @@
  *    fields), the Enemy(s) box in battle;
  *  - viewports (the command list can switch to a sub-rectangle) are squeezed with their contents, unless they
  *    span the whole width.
- * At 4:3 (or narrower) nothing changes. The batch is restored after the replay. */
+ * At 4:3 (or narrower) nothing changes. The batch is restored after the replay.
+ * With 60 fps the in-between frame is the real one's batch with moved vertices: it gets the real frame's decisions
+ * (wide_hold), as judging it anew could flip a picture between squeezed and stretched for that one frame where a
+ * tile moved half a pixel off an edge (the opening's sky and far ground cracking while the camera pans). */
 #include <windows.h>
 #include <string.h>
 #include <stdlib.h>
@@ -81,8 +84,9 @@ static void clip(Vtx *p, int n, float cl, float cr) {
     }
 }
 
-typedef struct { u32 w, tex; int v0, n; float x0, x1, y0, y1, fk, fs, push; u8 flat, keep, pair; } Prim;
+typedef struct { u32 w, tex; int v0, n; float x0, x1, y0, y1, fk, fs, push, sh; u8 flat, keep, pair, onw, clipui; } Prim;
 static Prim *g_p; static int g_cap_p;
+static u8 *g_kx; static int g_cap_kx;                          /* per vertex: an untextured corner kept on the edge */
 
 /* per frame: texture -> x range of its 2D primitives (open addressing; a full table just means "not found") */
 #define TEX_SLOTS 2048
@@ -361,7 +365,10 @@ static void __cdecl wide_rect_rows(void) {
     }
 }
 
-void wide_exec(void *surf, int *rect, int flag) {
+/* the decisions of a frame (wide_classify), applied to its batch, or to the in-between frame's (wide_apply) */
+static int g_np, g_nv, g_nvp, g_hold;
+static float g_l, g_r, g_cx, g_k;
+static int wide_classify(const int *rect) {
     static int bufs;
     float l = (float)rect[0], r = (float)rect[2], t = (float)rect[1], bt = (float)rect[3], cx = (l + r) * 0.5f, k;
     int nv = (int)(MEM(u32, VTX_PTR) - VTX_BASE) / 32, vi = 0, nvp = 0, np = 0, i, j, m, menu_bg = 0, nw;
@@ -385,25 +392,20 @@ void wide_exec(void *surf, int *rect, int flag) {
     if (k > 0.999f || nv <= 0 || nv > 1 << 18 || end < CMD_BASE || end - CMD_BASE > 1 << 20 ||
         !grow((void **)&g_bak, &g_cap, nv, sizeof(Vtx)) || !grow((void **)&g_p, &g_cap_p, (end - CMD_BASE) / 8 + 1, sizeof(Prim)) ||
         !grow((void **)&g_sp, &g_sp_cap, (end - CMD_BASE) / 8 + 1, sizeof(Span)) ||
-        !grow((void **)&g_win, &g_win_cap, (end - CMD_BASE) / 8 + 1, sizeof(int))) {
-        exec(surf, rect, flag); return;
-    }
-    memcpy(g_bak, v, (size_t)nv * sizeof(Vtx));
-    while (c < end && vi < nv) {                                /* collect the primitives; squeeze viewports */
+        !grow((void **)&g_win, &g_win_cap, (end - CMD_BASE) / 8 + 1, sizeof(int)) || !grow((void **)&g_kx, &g_cap_kx, nv, 1))
+        return 0;
+    while (c < end && vi < nv) {                                /* collect the primitives and viewports */
         u32 w = MEM(u32, c);
         int n = (w >> 8) & 7, draws = w & 0x800 ? 2 : 1, d;
         if (w & 0x1000) {                                       /* viewport: x, y, w, h at +8 */
             u32 *vp = (u32 *)(size_t)(c + 8);
-            if (nvp < MAX_VP && !(vp[0] <= l && vp[0] + vp[2] >= r)) {
-                g_vp[nvp].r = vp; g_vp[nvp].x = vp[0]; g_vp[nvp++].w = vp[2];
-                vp[0] = (u32)(cx + (vp[0] - cx) * k + 0.5f); vp[2] = (u32)(vp[2] * k + 0.5f);
-            }
+            if (nvp < MAX_VP && !(vp[0] <= l && vp[0] + vp[2] >= r)) { g_vp[nvp].r = vp; g_vp[nvp].x = vp[0]; g_vp[nvp++].w = vp[2]; }
             c += 0x18; vi += n; continue;
         }
         if (vi + n * draws > nv) break;                          /* inconsistent batch: leave the rest */
         for (d = 0; d < draws; d++, vi += n, c += 8) {           /* a second draw has its own entry and vertices */
             Prim *p = &g_p[np++];
-            p->w = MEM(u32, c); p->tex = MEM(u32, c + 4); p->v0 = vi; p->n = n; p->flat = 1; p->pair = draws == 2; p->push = 0;
+            p->w = MEM(u32, c); p->tex = MEM(u32, c + 4); p->v0 = vi; p->n = n; p->flat = 1; p->pair = draws == 2; p->push = p->sh = 0;
             if (draws == 2 && (w >> 5 & 3) == 2) { p->w |= 2; p->pair = 0; }   /* option "blend": a subtractive effect's
                                                     two passes, judged like the single semi-transparent draw it was */
             p->x0 = p->y0 = 1e30f; p->x1 = p->y1 = -1e30f;
@@ -596,8 +598,7 @@ void wide_exec(void *surf, int *rect, int flag) {
         d = g_sp[0].x0 - g_sp[3].x0;                             /* three tiles back */
         if (g_sp[0].x0 > xl + 0.5f && g_sp[2].x0 >= xr) {
             Prim *b = &g_p[g_sp[2].i];
-            for (q = b->v0; q < b->v0 + b->n; q++) v[q].x += d;
-            b->x0 += d; b->x1 += d;
+            b->sh = d; b->x0 += d; b->x1 += d;               /* (moved when applied) */
         }
         for (q = 0; q < ns; q++) g_p[g_sp[q].i].keep = 2;
         break;                                                   /* one sky per frame */
@@ -612,42 +613,74 @@ void wide_exec(void *surf, int *rect, int flag) {
     for (j = nw = 0; j < np; j++)
         if (g_p[j].flat && g_p[j].w & 4 && !g_p[j].keep && !g_p[j].push && (g_p[j].pair || g_p[j].w & 0x4000) &&
             !(g_p[j].w & 0x2020) && fabsf(v[g_p[j].v0].z - UI_Z) < 1e-6f) g_win[nw++] = j;
-    for (j = 0; j < np; j++) {
+    for (j = 0; j < np; j++) {                                   /* what happens to each primitive */
         Prim *p = &g_p[j];
         int untex = !(p->w & 4), onw = 0;
+        p->onw = p->clipui = 0;
+        for (i = p->v0; i < p->v0 + p->n; i++) g_kx[i] = 0;
         if (p->keep == 1) continue;
         if (nw && p->push == 0 && (p->x0 < l - 0.5f || p->x1 > r + 0.5f) && p->x1 - p->x0 <= 0.5f * (r - l) &&
             fabsf(v[p->v0].z - UI_Z) < 1e-6f && (p->flat || fabsf(v[p->v0].rhw - 0.1f) < 1e-6f) && upright(v + p->v0, p->n)) {
             float mx = (p->x0 + p->x1) * 0.5f, my = (p->y0 + p->y1) * 0.5f;
             for (i = 0; i < nw && !onw; i++)
                 onw = mx >= g_p[g_win[i]].x0 && mx <= g_p[g_win[i]].x1 && my >= g_p[g_win[i]].y0 && my <= g_p[g_win[i]].y1;
-            if (onw) {
-                for (i = p->v0; i < p->v0 + p->n; i++) v[i].x = cx + (v[i].x - cx) * k;
-                clip(v + p->v0, p->n, cx - (cx - l) * k, cx + (r - cx) * k);
-                continue;
-            }
+            if (onw) { p->onw = 1; continue; }                   /* squeezed and cut */
         }
-        if (p->keep == 3) { for (i = p->v0; i < p->v0 + p->n; i++) v[i].x = cx + (v[i].x - cx) * p->fk + p->fs; continue; }
+        if (p->keep == 3) continue;
         if (p->x1 - p->x0 < 0.02f * (r - l) && p->y1 - p->y0 < 0.02f * (r - l))  /* a speck is never a mask (the */
             untex = 0;                                  /* Wind Shrine's dust across the edge: whole, not a line) */
         if (p->flat && untex && p->w & 0x20)    /* see-through: a mask only when wide with a corner on the edge (a */
             for (i = p->v0, untex = 0; i < p->v0 + p->n; i++)  /* fade; a beam's or a glow's corner lands there too) */
                 untex |= p->x1 - p->x0 >= 0.25f * (r - l) && (fabsf(v[i].x - l) <= 0.5f || fabsf(v[i].x - r) <= 0.5f);
-        for (i = p->v0; i < p->v0 + p->n; i++)
-            if (!(p->flat && untex && (v[i].x <= l + 0.5f || v[i].x >= r - 0.5f))) v[i].x = cx + (v[i].x - cx) * k;
+        for (i = p->v0; i < p->v0 + p->n; i++) g_kx[i] = p->flat && untex && (v[i].x <= l + 0.5f || v[i].x >= r - 0.5f);
         untex = !(p->w & 4);
-        if (p->push != 0) {                                     /* HUD at the screen edges: cut there instead */
-            for (i = p->v0; i < p->v0 + p->n; i++) v[i].x += p->push;
-            if (p->flat && !untex) clip(v + p->v0, p->n, l, r);
+        if (p->push != 0) continue;                             /* HUD at the screen edges: cut there instead */
+        p->clipui = p->flat && !untex && !p->keep && fabsf(v[p->v0].z - UI_Z) < 1e-6f && upright(v + p->v0, p->n);
+                                                                /* (a slanted face is the scene: the Tomb's ghost
+                                                                   blocks, drawn in 2D) */
+    }
+    g_np = np; g_nv = nv; g_nvp = nvp; g_l = l; g_r = r; g_cx = cx; g_k = k;
+    return 1;
+}
+
+static void wide_apply(Vtx *v) {
+    float l = g_l, r = g_r, cx = g_cx, k = g_k;
+    int i, j;
+    for (i = 0; i < g_nvp; i++) { u32 *vp = g_vp[i].r; vp[0] = (u32)(cx + (vp[0] - cx) * k + 0.5f); vp[2] = (u32)(vp[2] * k + 0.5f); }
+    for (j = 0; j < g_np; j++) {
+        const Prim *p = &g_p[j];
+        if (p->sh != 0) for (i = p->v0; i < p->v0 + p->n; i++) v[i].x += p->sh;
+        if (p->keep == 1) continue;
+        if (p->onw) {
+            for (i = p->v0; i < p->v0 + p->n; i++) v[i].x = cx + (v[i].x - cx) * k;
+            clip(v + p->v0, p->n, cx - (cx - l) * k, cx + (r - cx) * k);
             continue;
         }
-        if (p->flat && !untex && !p->keep && fabsf(v[p->v0].z - UI_Z) < 1e-6f && upright(v + p->v0, p->n))
-            clip(v + p->v0, p->n, cx - (cx - l) * k, cx + (r - cx) * k);   /* (a slanted face is the scene: the
-                                                                          Tomb's ghost blocks, drawn in 2D) */
+        if (p->keep == 3) { for (i = p->v0; i < p->v0 + p->n; i++) v[i].x = cx + (v[i].x - cx) * p->fk + p->fs; continue; }
+        for (i = p->v0; i < p->v0 + p->n; i++) if (!g_kx[i]) v[i].x = cx + (v[i].x - cx) * k;
+        if (p->push != 0) {
+            for (i = p->v0; i < p->v0 + p->n; i++) v[i].x += p->push;
+            if (p->flat && p->w & 4) clip(v + p->v0, p->n, l, r);
+            continue;
+        }
+        if (p->clipui) clip(v + p->v0, p->n, cx - (cx - l) * k, cx + (r - cx) * k);
     }
+}
+
+/* 60 fps: judge the batch now (the real frame), and replay the next two (the in-between frame, then this one) by it */
+void wide_hold(int *rect) { g_hold = wide_classify(rect) ? 2 : 0; }
+
+void wide_exec(void *surf, int *rect, int flag) {
+    Vtx *v = (Vtx *)VTX_BASE;
+    int i;
+    if (g_hold > 0) g_hold--;
+    else if (!wide_classify(rect)) { exec(surf, rect, flag); return; }
+    if ((int)(MEM(u32, VTX_PTR) - VTX_BASE) / 32 != g_nv) { g_hold = 0; exec(surf, rect, flag); return; }   /* (not its batch) */
+    memcpy(g_bak, v, (size_t)g_nv * sizeof(Vtx));
+    wide_apply(v);
     exec(surf, rect, flag);
-    memcpy(v, g_bak, (size_t)nv * sizeof(Vtx));
-    for (i = 0; i < nvp; i++) { g_vp[i].r[0] = g_vp[i].x; g_vp[i].r[2] = g_vp[i].w; }
+    memcpy(v, g_bak, (size_t)g_nv * sizeof(Vtx));
+    for (i = 0; i < g_nvp; i++) { g_vp[i].r[0] = g_vp[i].x; g_vp[i].r[2] = g_vp[i].w; }
 }
 
 /* Movies (0x40DDF0) are drawn outside the frame batch, by their own DrawPrimitive from one or two quads at 0x8D4198,

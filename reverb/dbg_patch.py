@@ -156,8 +156,8 @@ INIT = r'''    { static int init;
 rep("typedef unsigned char u8; typedef unsigned int u32;\n", "typedef unsigned char u8; typedef unsigned int u32;\n" + SWAP)
 rep("#include <stdlib.h>\n", "#include <stdlib.h>\n#include <stdio.h>\nstatic FILE *g_dbg; static int g_dk, g_bad;\n"
     "int g_dbg_one, g_dbg_shot = -1, g_dbg_w, g_dbg_h;   /* shared with the debug fps60.c: one-frame dump, screenshot */\n" + CRASH)
-rep("    memcpy(g_bak, v, (size_t)nv * sizeof(Vtx));\n",
-    "    memcpy(g_bak, v, (size_t)nv * sizeof(Vtx));\n" + INIT +
+rep("        return 0;\n    while (c < end && vi < nv) {",          # wide_classify: once per real frame
+    "        return 0;\n" + INIT +
     "    g_dbg_w = rect[2] - rect[0]; g_dbg_h = rect[3] - rect[1];   /* the screenshots' size */\n"
     "    { int k = GetAsyncKeyState(VK_F8) & 0x8000, press = (k && !g_dk) || g_dbg_one; static int set, on, snap; char p[64];\n"
     "      if (k && !g_dk) on ^= 1;\n"
@@ -173,6 +173,10 @@ rep("    memcpy(g_bak, v, (size_t)nv * sizeof(Vtx));\n",
     "                  set - (on || g_dbg_one), snap, snap);\n"
     "        crash_log(b); snap++; }\n"
     "      g_dk = k; g_dbg_one = 0; }\n"
+    "    while (c < end && vi < nv) {")
+rep("    memcpy(g_bak, v, (size_t)g_nv * sizeof(Vtx));\n",       # wide_exec: the replay
+    "    memcpy(g_bak, v, (size_t)g_nv * sizeof(Vtx));\n"
+    "    if (g_dbg_43) { int nv = g_nv, j; float l = g_l, r = g_r, t = (float)rect[1], bt = (float)rect[3], cx = g_cx, k = g_k;\n"
     "    if (g_dbg_43) {                                    /* the game's own 4:3: everything squeezed, nothing else */\n"
     "        u32 ce = MEM(u32, CMD_PTR), ve = MEM(u32, VTX_PTR); int bars = VTX_BASE != GAME_VTX && nv + 8 < BIG_VTX &&\n"
     "            (ce - CMD_BASE) / 8 + 2 < BIG_CMD;          /* (black side bars over what reaches past the edges, last) */\n"
@@ -189,7 +193,7 @@ rep("    memcpy(g_bak, v, (size_t)nv * sizeof(Vtx));\n",
     "        exec(surf, rect, flag);\n"
     "        if (bars) { MEM(u32, CMD_PTR) = ce; MEM(u32, VTX_PTR) = ve; }\n"
     "        memcpy(v, g_bak, (size_t)nv * sizeof(Vtx)); return;\n"
-    "    }\n")
+    "    } }\n")
 rep("            u32 *vp = (u32 *)(size_t)(c + 8);\n",
     "            u32 *vp = (u32 *)(size_t)(c + 8);\n"
     "            if (g_dbg) fprintf(g_dbg, \"VP %u %u %u %u\\n\", vp[0], vp[1], vp[2], vp[3]);\n")
@@ -322,7 +326,7 @@ static void dbg_ab(void) {
     s = s.replace(a, a + "    if (g_dbg_shot >= 0 && !g_dskip) dbg_shot();\n"
                          "    if (g_ab && !g_dskip) dbg_ab();\n"
                          "    if (g_dff || g_dskip) { g_sched = 0; return g_dskip ? 0 : ((int(__cdecl *)(int))PRESENT)(a); }\n")
-    a = "    if (!(MEM(u8, FEATURES) & 1)) { exec(surf, rect, flag); return; }\n"
+    a = "    if (!(MEM(u8, FEATURES) & 1) || g_speed > 1) {"
     assert s.count(a) == 1, a
     s = s.replace(a, "    if ((g_dskip = dbg_gate()) != 0) return;\n" + a)
     a = "if (N->valid && g_on && grow("

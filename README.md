@@ -52,8 +52,9 @@ Notes:
 - **60 fps bug reports:** add to `BOF4_reverb.ini`:
   ```ini
   [fps60]
-  dump=1    ; Pause saves the last second of frames to fps60_dump\ (about 6 MB per frame)
+  dump=1    ; Pause saves the last second of frames to fps60_dump\ (about 6-10 MB per frame)
   log=1     ; per-second statistics in BOF4_fps60.log
+  method=2  ; in development: 3D objects move by their own transforms (smoother vehicles and monsters)
   ```
   Press Pause right after a glitch and attach the `fps60_dump` folder (zipped) to the issue.
 - **Sprite depth scaling tuning:** in `BOF4_reverb.ini`:
@@ -149,7 +150,7 @@ The loop analysis in `loops\` (only needed to regenerate `reverb\loops_table.h`)
 | `derive_scenes.py` | derives the scene redirects from the US PS1 disc and the Uncensored hack |
 | `installer.cs` | the GUI installer (WinForms) |
 | `steam\` | The loader (GOG and Steam): `dsound.dll` proxy (`bof4_loader.c`, no C runtime) that applies the chosen options' exe changes in memory; `mem_list.py` makes its patch list, one section per option (`build_mod.py` checks that every combination gives exactly `patch_exe`'s bytes) |
-| `reverb\` | `bof4_reverb.dll`: PS1 SPU reverb (`bof4_reverb.c`), loop engine (`loops.c`, `loops_table.h`), 60 fps interpolation (`fps60.c`; built with `/DFPS_TEST` it is an offline tester for frame captures), sprite depth scaling (`sprites.c`), widescreen (`widescreen.c`) and the window of the Display mode option (`window.c`) |
+| `reverb\` | `bof4_reverb.dll`: PS1 SPU reverb (`bof4_reverb.c`), loop engine (`loops.c`, `loops_table.h`), 60 fps interpolation (`fps60.c`, `fps60_gte.c`; built with `/DFPS_TEST` it is an offline tester for frame captures), sprite depth scaling (`sprites.c`), widescreen (`widescreen.c`) and the window of the Display mode option (`window.c`) |
 | `loops\` | analysis that derives loop points from the PS1 sequences and the PC recordings |
 | `lzhuf.py` | codec for the PC DAT files' compressed chunks |
 | `art\` | installer artwork (see credits) |
@@ -209,6 +210,16 @@ The loop analysis in `loops\` (only needed to regenerate `reverb\loops_table.h`)
     frame rates show the frame twice, as before.
   - Frame pacing: the game's limiter alternated 32 and 34 ms frames for whole seconds; with the option on,
     frames are paced to exactly 33.3 ms and the in-between frame goes out halfway.
+  - In development (`[fps60] method=2`, `fps60_gte.c`): the DLL hooks the GTE emulation's projection functions
+    (RTPS/RTPT/4-vertex at `0x411930`/`0x411B90`/`0x411D40`, the register forms at `0x4127A0`/`0x412870` and their
+    FIFO stores) and DrawOTag's packet dispatch (`0x4029FC`), and links each batch vertex to the source vertex, GTE
+    matrix and caller that produced it. 3D objects (the records under one GTE state: the ground, a vehicle, each
+    part of a monster) are matched with the previous frame's by their vertex values and move by their own
+    transform, interpolated, instead of triangles being matched by texture; a rigid part that swings fast (a
+    monster's stomp) still moves with it. Dust puffs move with their particle's projected centre. In the opening's
+    captures the Sand Flier's in-between error (95th percentile) drops from 6-13 PS1 pixels to under 1, the
+    dragon's from 1-5 to under 1; in a cutscene with a monster, its parts' from 15-17 to under 0.1.
+    Characters, other 2D and widescreen still work as above (next steps).
 - **No PS1 wobble:** the map renderer keeps each polygon's screen corners both rounded (what the PS1 drew) and
   exact (what the PC port draws). On maps with a per-vertex lighting effect it rebuilt the exact corners from
   the rounded ones after running the effect, which snaps them by up to 4 screen pixels. The patch keeps the

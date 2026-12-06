@@ -62,7 +62,7 @@ Enhancements (experimental, off by default)
     If something flickers, jumps or tears only with it on, please report it. To capture it, add
     to BOF4_reverb.ini:
         [fps60]
-        dump=1         ; Pause saves the last second of frames to fps60_dump\ (~6 MB per frame)
+        dump=1         ; Pause saves the last second of frames to fps60_dump\ (~6-10 MB per frame)
     press Pause right after the glitch and attach the fps60_dump folder (zipped) to the report.
   - Widescreen: at a 16:9 resolution the game stretches its
     4:3 picture. With this, the proportions stay right and the 3D scene fills the sides
