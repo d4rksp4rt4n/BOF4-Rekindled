@@ -187,8 +187,9 @@ class Installer : Form
                     c = cb; ry += 32;
                 }
                 else { c = new Toggle { Text = o[2], Location = new Point(8, ry), Width = 284 }; ry += 28; }
-                c.AccessibleDescription = o[3];
-                string text = o[3];
+                var items = o[3].Split('\t');                     // one item per thing the option does
+                c.AccessibleDescription = string.Join("; ", items);
+                string text = "\u2022 " + string.Join(Environment.NewLine + "\u2022 ", items);
                 c.MouseEnter += delegate { desc.Text = text; };
                 c.Enter += delegate { desc.Text = text; };
                 box.Controls.Add(c); inputs.Add(Tuple.Create(o, c));
@@ -197,8 +198,8 @@ class Installer : Form
         }
         Defaults();
         y = bottom + 6;
-        desc.SetBounds(16, y, 608, 68); Controls.Add(desc);   // the hovered or focused option's explanation
-        y += 68;
+        desc.SetBounds(16, y, 608, 92); Controls.Add(desc);   // the hovered or focused option's list
+        y += 92;
         var apply = MakeButton("Apply", Accent); apply.SetBounds(16, y + 6, 130, 32);
         apply.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
         var restore = MakeButton("Restore original files", Panel); restore.SetBounds(156, y + 6, 180, 32);
@@ -211,11 +212,11 @@ class Installer : Form
         Load += delegate { CheckForUpdate(); };
         apply.Click += delegate { Run(Chosen()); };
         restore.Click += delegate { Run(new List<string>()); };
-        log.SetBounds(16, y + 46, 608, 90);
+        log.SetBounds(16, y + 46, 608, 66);
         log.Multiline = true; log.ReadOnly = true; log.ScrollBars = ScrollBars.Vertical;
         log.BackColor = Panel; log.ForeColor = Fg; log.BorderStyle = BorderStyle.FixedSingle;
         Controls.AddRange(new Control[] { apply, restore, log });
-        ClientSize = new Size(640, y + 46 + 90 + 12);     // 680 (window 715): fits a 768-pixel-high screen
+        ClientSize = new Size(640, y + 46 + 66 + 12);     // 680 (window 715): fits a 768-pixel-high screen
 
         string here = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         folder.Text = File.Exists(Path.Combine(here, "BOF4.exe")) ? here : FindGog() ?? here;

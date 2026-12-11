@@ -17,51 +17,55 @@ OUT = os.path.join(HERE, "mod")
 sha = lambda b: hashlib.sha256(b).hexdigest()
 
 CONTENT, FIXES, MORE, PAD = "Restored content", "Fixes", "Enhancements (experimental)", "Controller (experimental)"
-OPTIONS = [  # group, id, label, description, on/off by default[, choices "id=label" for a dropdown]
-    (CONTENT, "content", "Restore cut content",
-     "Puts back what the English release removed: four cut scenes (Ryu and Ursula at the checkpoint, Ursula on "
-     "Zig's ship, Soniel's attack on Fou-Lu, the Saldine bath scene) with English text, the Japan-only Dengeki "
-     "Store, and Scias' Identify ability (learned at level 3, takes effect in a new game). Note: saves made past "
-     "the Saldine creek in the unmodded game freeze at the bath scene.", "on"),
-    (CONTENT, "desc", "Better Descriptions (by Naro)",
-     "Item, equipment and master descriptions also list hidden effects and resistances.", "on"),
-    (FIXES, "fixes", "PC port fixes",
-     "Fixes random stutters (the screen was read back from the GPU every frame), the swimming 3D in rooms "
-     "with lighting effects, such as North Chamba, and darkening effects drawn black over their solid parts "
-     "(Fou-Lu's sword swipe, white on the PS1).", "on"),
-    (FIXES, "loops", "Correct music loops",
-     "Songs loop from their real loop point instead of restarting the intro, without the click at each restart. "
-     "Also brings back the PS1's boss versions of the victory theme (Ryu's and Fou-Lu's boss battles), rebuilt "
-     "from the PS1 music data.", "on"),
-    (FIXES, "reverb", "PlayStation reverb",
-     "Adds back the reverb the PS1's sound chip put on the music. The PC recordings are dry. Strength adjustable "
-     "in BOF4_reverb.ini.", "on"),
-    (FIXES, "sfx", "PlayStation sound effect volumes and stereo (experimental)",
-     "Many sound effects play a quiet second voice under the main one, such as the lower note of the menu confirm. "
-     "The PC port plays both at the same level, the quiet voice's, made louder (-14 dB instead of -22 dB), and "
-     "plays every effect in the centre. This plays every voice of an effect at its PS1 volume and stereo position, "
-     "so effects such as the enemy death swoosh sweep across again.",
-     "off"),
-    (MORE, "fps60", "60 fps",
-     "Draws an in-between frame for each of the game's 30 frames per second, so camera and characters move "
-     "smoothly. Scroll Lock turns it off and on while playing.", "off"),
-    (MORE, "widescreen", "Widescreen",
-     "At a 16:9 resolution, the 3D fills the screen with correct proportions and more view at the sides instead "
-     "of being stretched. Menus stay 4:3.", "off"),
-    (MORE, "sprites", "Sprite depth scaling",
-     "Characters far from the camera shrink like the 3D around them, instead of seeming to grow. Insert switches "
-     "the mode while playing.", "off"),
-    (MORE, "display", "Display mode:",
-     "Borderless fullscreen: the game covers the screen without changing the display mode, so Alt-Tab is instant. "
-     "Window: a resizable window that keeps the picture's shape; maximise it or press Alt+Enter for borderless "
-     "fullscreen, Alt+Enter again for the window. Sets dxcfg.ini (restored by Restore).",
+OPTIONS = [  # group, id, label, description (one item per thing it does), on/off by default[, choices "id=label" for a dropdown]
+    (CONTENT, "content", "Restore cut content", (
+        "Four cut scenes with English text (checkpoint, Zig's ship, Soniel's attack, Saldine bath)",
+        "The Japan-only Dengeki Store",
+        "Scias' Identify ability (learned at level 3, takes effect in a new game)",
+        "Note: saves made past the Saldine creek in the unmodded game freeze at the bath scene"), "on"),
+    (CONTENT, "desc", "Better Descriptions (by Naro)", (
+        "Item, equipment and master descriptions list hidden effects and resistances",), "on"),
+    (FIXES, "fixes", "PC port fixes", (
+        "Stutter fix: the screen is no longer read back from the GPU every frame",
+        "No swimming 3D in rooms with lighting effects (North Chamba and others)",
+        "Darkening effects drawn as on the PS1 (Fou-Lu's sword swipe is white again)"), "on"),
+    (FIXES, "loops", "Correct music loops", (
+        "Songs loop from their real loop point instead of restarting the intro",
+        "No click at each restart",
+        "The PS1's boss versions of the victory themes, rebuilt from the PS1 music data"), "on"),
+    (FIXES, "reverb", "PlayStation reverb", (
+        "Adds back the reverb the PS1's sound chip put on the music (the PC recordings are dry)",
+        "Strength adjustable in BOF4_reverb.ini"), "on"),
+    (FIXES, "sfx", "PlayStation sound effect volumes and stereo (experimental)", (
+        "Each voice of an effect at its PS1 volume (the menu confirm's lower note is quiet again)",
+        "PS1 stereo positions: effects such as the enemy death swoosh sweep across again",
+        "(The PC port plays all voices at one level, -14 dB instead of -22 dB, in the centre)"), "off"),
+    (MORE, "fps60", "60 fps", (
+        "Draws an in-between frame for each of the game's 30 frames per second",
+        "Camera and characters move smoothly",
+        "Scroll Lock turns it off and on while playing"), "off"),
+    (MORE, "widescreen", "Widescreen", (
+        "At a 16:9 resolution, the 3D fills the screen with correct proportions",
+        "More view at the sides instead of a stretched picture",
+        "Menus stay 4:3"), "off"),
+    (MORE, "sprites", "Sprite depth scaling", (
+        "Characters far from the camera shrink like the 3D around them, instead of seeming to grow",
+        "Insert switches the mode while playing"), "off"),
+    (MORE, "display", "Display mode:", (
+        "Exclusive fullscreen: the game as it is (changes the display mode)",
+        "Borderless fullscreen: covers the screen without changing the display mode, instant Alt-Tab",
+        "Window: resizable, keeps the picture's shape; Alt+Enter or maximise for borderless",
+        "Sets dxcfg.ini (put back by Restore)"),
      "off", "=Exclusive fullscreen", "borderless=Borderless fullscreen", "window=Window"),
-    (PAD, "startback", "Start/Back as Start/Select",
-     "A controller's Start and Back work as the PS1 Start and Select (Press Enter, the world map's travel menu). "
-     "New key setups put the camera on LB/RB. While you play with a controller, button hints show its buttons.", "off"),
-    (PAD, "icons", "Button icons:",
-     "Shows Xbox or PlayStation button symbols instead of the circled numbers 1–10 on the Key/Pad Setting "
-     "screen and in the controller's button hints, styled like the PS1: round coloured face buttons, grey keys.", "off", "=Numbers (original)", "xbox=Xbox", "ps=PlayStation"),
+    (PAD, "startback", "Start/Back as Start/Select", (
+        "Start and Back work as the PS1's Start and Select (Press Enter, the world map's travel menu)",
+        "New key setups put the camera on LB/RB",
+        "Button hints show the controller's buttons while you play with one"), "off"),
+    (PAD, "icons", "Button icons:", (
+        "Xbox or PlayStation button symbols instead of the circled numbers 1–10",
+        "On the Key/Pad Setting screen and in the controller's button hints",
+        "Styled like the PS1: round coloured face buttons, grey keys"),
+     "off", "=Numbers (original)", "xbox=Xbox", "ps=PlayStation"),
 ]
 # A release without options still being tested:  py build_mod.py --without widescreen --out mod\release
 # (the options, their exe parts and DLL variants are left out; README.txt there drops their paragraphs)
@@ -196,8 +200,9 @@ def ops(src, dst):
     return out
 
 def manifest():
-    lines = ["O " + "|".join(o) for o in OPTIONS]
-    assert not any("|" in s for o in OPTIONS for s in o)
+    # the description's items are joined by tabs; the installer shows them as a list
+    lines = ["O " + "|".join(o[:3] + ("\t".join(o[3]),) + o[4:]) for o in OPTIONS]
+    assert not any(c in s for o in OPTIONS for s in (*o[:3], *o[3], *o[4:]) for c in "|\t")
     exe = open(config.CLEAN_EXE, "rb").read()
     lines.append("E " + sha(exe) + " " + " ".join(EXE_OPTS))   # untouched GOG exe; options the loader applies
     lines.append("D " + " ".join(DLL_OPTS))                     # options that need bof4_reverb.dll
