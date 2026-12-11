@@ -1,4 +1,4 @@
-BOF4 Rekindled 1.3 (GOG; Steam experimental)
+BOF4 Rekindled 1.3.5 (GOG; Steam experimental)
 ============================================================
 
 Run BOF4_Rekindled.exe, check the game folder, switch on the options you want and press Apply.

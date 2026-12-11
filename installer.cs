@@ -91,7 +91,7 @@ class Installer : Form
         }
         return r;
     }
-    public const string Version = "1.3";           // release tag on GitHub: "1.3" or "1.3.0"
+    public const string Version = "1.3.5";         // release tag on GitHub: "1.3.5"
     const string Repo = "d4rksp4rt4n/bof4-rekindled";
     readonly LinkLabel update = new LinkLabel { Visible = false, AutoSize = true };
     const string BackupDir = "BOF4_Rekindled_backup";
