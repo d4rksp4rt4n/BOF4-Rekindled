@@ -36,10 +36,11 @@ OPTIONS = [  # group, id, label, description (one item per thing it does), on/of
     (FIXES, "reverb", "PlayStation reverb", (
         "Adds back the reverb the PS1's sound chip put on the music (the PC recordings are dry)",
         "Strength adjustable in BOF4_reverb.ini"), "on"),
-    (FIXES, "sfx", "PlayStation sound effect volumes and stereo (experimental)", (
+    (FIXES, "sfx", "PS1 sound effect volumes and stereo", (
         "Each voice of an effect at its PS1 volume (the menu confirm's lower note is quiet again)",
         "PS1 stereo positions: effects such as the enemy death swoosh sweep across again",
-        "(The PC port plays all voices at one level, -14 dB instead of -22 dB, in the centre)"), "off"),
+        "(The PC port plays all voices at one level, -14 dB instead of -22 dB, in the centre)",
+        "Experimental, off by default"), "off"),
     (MORE, "fps60", "60 fps", (
         "Draws an in-between frame for each of the game's 30 frames per second",
         "Camera and characters move smoothly",
