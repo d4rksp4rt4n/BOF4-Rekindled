@@ -816,7 +816,7 @@ static u8 *load(const char *path) {
 static u8 *g_pvbuf; static Prov g_pv; static int g_has_pv;
 static void load_frame(const char *dir, const char *set, int f) {
     char p[512]; FILE *h; long n;
-    sprintf(p, "%s\\s%s_f%d_prov.bin", dir, set, f);
+    sprintf(p, "%s\\s%s_f%d_prov.bin", getenv("FPS_PROVDIR") ? getenv("FPS_PROVDIR") : dir, set, f);   /* (another dir: made-up anchors) */
     free(g_pvbuf); g_pvbuf = 0; g_has_pv = 0; g_tv = g_tc = 0; g_tvb = 0xA7C1D0; g_tcb = 0xA758B8;
     if ((h = fopen(p, "rb")) != 0) {
         fseek(h, 0, SEEK_END); n = ftell(h); fseek(h, 0, SEEK_SET);

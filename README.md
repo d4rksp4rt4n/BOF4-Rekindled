@@ -219,7 +219,17 @@ The loop analysis in `loops\` (only needed to regenerate `reverb\loops_table.h`)
     monster's stomp) still moves with it. Dust puffs move with their particle's projected centre. In the opening's
     captures the Sand Flier's in-between error (95th percentile) drops from 6-13 PS1 pixels to under 1, the
     dragon's from 1-5 to under 1; in a cutscene with a monster, its parts' from 15-17 to under 0.1.
-    Characters, other 2D and widescreen still work as above (next steps).
+    Characters and their shadows (sprite packets `0x96`/`0x9C`, drawn around the float anchor of the actor's feet
+    that the game projects with `0x6641E0`) move with their actor: the packet's anchor is matched to the
+    projection that made it, and the actor in the previous frame is the projection storing to the same address,
+    so a camera pan or turn in a town moves every character by exactly the camera's motion (method 1 left some
+    15-45 pixels behind for the in-between frame; on the Synesta pans the error at the 95th percentile drops from
+    8-23 PS1 pixels to 0.03-0.25).
+    Other 2D still works as above (next step).
+  - With widescreen (either method), the in-between frame is laid out with the real frame's widescreen decisions
+    (which 2D pictures are stretched, squeezed, fitted, cut or pushed to the edges) instead of being judged on its
+    own: a tile moved half a pixel off the 4:3 edge flipped the opening's sky between stretched and squeezed for
+    that one frame (panels jumping 170-340 pixels at 1080p, seen as cracks while the camera pans).
 - **No PS1 wobble:** the map renderer keeps each polygon's screen corners both rounded (what the PS1 drew) and
   exact (what the PC port draws). On maps with a per-vertex lighting effect it rebuilt the exact corners from
   the rounded ones after running the effect, which snaps them by up to 4 screen pixels. The patch keeps the

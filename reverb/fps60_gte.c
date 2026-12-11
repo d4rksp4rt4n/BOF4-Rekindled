@@ -31,7 +31,8 @@
 #define GTE_V1   0xAE9908
 #define GTE_V2   0xAE9918
 #define GTE_FIFO 0xAE9978      /* float SXY0, SXY1, SXY2 (x, y each) */
-#define PRV_MAGIC 0x31565250   /* "PRV1" */
+#define PRV_MAGIC 0x32565250   /* "PRV2" (packets with their anchors); "PRV1" dumps are still read */
+#define PRV_MAGIC1 0x31565250
 
 typedef struct { short R[9], pad; int T[3], H, ofx, ofy, znear; } GMat;
 typedef struct {
@@ -41,7 +42,8 @@ typedef struct {
     int mat;                   /* index into the generation's GMat table */
     float fx, fy;              /* projected point, PS1 pixels */
 } GRec;
-typedef struct { u32 pkt, vtx, lc; } GPkt;   /* packet address, batch pointer before it, len << 8 | code */
+typedef struct { u32 pkt, vtx, lc; float ax, ay; } GPkt;   /* packet address, batch pointer before it, len << 8 | code;
+                                                              a sprite packet's anchor (0 for the rest) */
 typedef struct { GRec *r; GMat *m; int nr, nm, cap_r, cap_m; } Gen;
 enum { E_RTPS = 1, E_RTPT, E_RTP4, E_RTPS_R, E_RTPT_R };
 enum { L_NONE, L_ADDR, L_VALUE, L_AMBIG };
@@ -49,7 +51,7 @@ enum { C_3D, C_SPRITE, C_FLAT, C_N };        /* vertex class: extended packet wi
 typedef struct {
     long n[C_N][4];            /* vertices by class and link kind */
     long nopkt, gen_old, recs, bad, frames;
-    long obj, obj_matched, obj_far, mid_frames, mid_prims, mid_v, mid_left, mid_anch;   /* method 2's in-between frames */
+    long obj, obj_matched, obj_far, mid_frames, mid_prims, mid_v, mid_left, mid_anch, mid_spr;   /* method 2's in-between frames */
     double hook_ms, link_ms;
 } PStats;
 
@@ -85,6 +87,14 @@ static int rec_fits(const GRec *r, float x, float y) {
 }
 static int vclass(const Vtx *v) { return v->rhw == 1.0f ? C_FLAT : v->z == FLAT_Z ? C_SPRITE : C_3D; }
 
+/* The sprites: characters and their shadows are packets 0x96 / 0x9C around one float anchor (the actor's feet, projected by
+   0x6641E0 and stored in the actor; the packet copies it): g_aref[i] = this interval's record that made the anchor of the
+   packet batch vertex i belongs to, or -1 (valid when g_aref_n = nv of the batch it was made for). */
+#define CODE_SPRITE_SHADOW 0x96
+#define CODE_SPRITE_BODY   0x9C
+#define IS_ACTOR_CALL(r) ((r) >= 0x664100u && (r) < 0x664300u)   /* 0x6641E0's call sites */
+static int *g_aref, g_cap_aref, g_aref_n, *g_parec, g_cap_parec;
+
 /* kind[i] / rec[i] (generation << 24 | record) for each of the nv batch vertices; g[0] = this interval, g[1] = before */
 static void prov_link(const Gen *g, const GPkt *pk, int npk, const Vtx *v, int nv, u32 vbase, float sx, float sy,
                       u8 *kind, int *rec, PStats *st) {
@@ -97,11 +107,25 @@ static void prov_link(const Gen *g, const GPkt *pk, int npk, const Vtx *v, int n
         for (j = 0; j < 2; j++) if (r->dst[j]) { g_di[nd].x = r->dst[j]; g_di[nd].g = k; g_di[nd++].i = i; }
     }
     qsort(g_vi, n, sizeof(VIdx), cmp_vi); qsort(g_di, nd, sizeof(VIdx), cmp_vi);
+    g_aref_n = 0;
+    if (grow((void **)&g_aref, &g_cap_aref, nv + 1, sizeof(int)) && grow((void **)&g_parec, &g_cap_parec, npk + 1, sizeof(int))) {
+        for (k = 0; k < npk; k++) {                                    /* each sprite packet's anchor record */
+            u32 code = pk[k].lc & 0xFF; int lo;
+            g_parec[k] = -1;
+            if ((code != CODE_SPRITE_SHADOW && code != CODE_SPRITE_BODY) || (pk[k].ax == 0 && pk[k].ay == 0)) continue;
+            for (lo = lower(g_vi, n, (u32)((int)floorf(pk[k].ax) + 0x8000)); lo < n && g_vi[lo].x == (u32)((int)floorf(pk[k].ax) + 0x8000); lo++) {
+                const GRec *r = &g[0].r[g_vi[lo].i];
+                if (g_vi[lo].g == 0 && IS_ACTOR_CALL(r->ret) && r->dst[0] && r->fx == pk[k].ax && r->fy == pk[k].ay) { g_parec[k] = g_vi[lo].i; break; }
+            }
+        }
+        g_aref_n = nv;
+    }
     for (i = 0; i < nv; i++) {
         float x = v[i].x / sx, y = v[i].y / sy;
         int c = vclass(&v[i]), best = -1, bg = 0, cnt = 0, alike = 1, lo;
         kind[i] = L_NONE; rec[i] = -1;
         while (p + 1 < npk && (int)(pk[p + 1].vtx - vbase) / 32 <= i) p++;
+        if (g_aref_n) g_aref[i] = p >= 0 ? g_parec[p] : -1;
         if (p >= 0) {                                                  /* 1: stored into the packet it was drawn from */
             u32 a0 = pk[p].pkt, a1 = a0 + 4 + 4 * (pk[p].lc >> 8);
             for (lo = lower(g_di, nd, a0); lo < nd && g_di[lo].x < a1; lo++) {
@@ -138,9 +162,9 @@ static void pstats_print(FILE *o, const PStats *s, const char *pre) {
     }
     if (s->mid_frames)
         fprintf(o, "%s  method 2: %ld in-between frames, objects %.1f/frame (matched %.1f, moved too far %.1f), primitives "
-                   "moved by their object %.0f/frame (%.0f vertices), left to method 1 %.0f/frame, 2D moved by an anchor %.0f/frame\n", pre, s->mid_frames,
+                   "moved by their object %.0f/frame (%.0f vertices), left to method 1 %.0f/frame, 2D moved by an anchor %.0f/frame, sprites by their actor %.0f/frame\n", pre, s->mid_frames,
                 (double)s->obj / s->mid_frames, (double)s->obj_matched / s->mid_frames, (double)s->obj_far / s->mid_frames,
-                (double)s->mid_prims / s->mid_frames, (double)s->mid_v / s->mid_frames, (double)s->mid_left / s->mid_frames, (double)s->mid_anch / s->mid_frames);
+                (double)s->mid_prims / s->mid_frames, (double)s->mid_v / s->mid_frames, (double)s->mid_left / s->mid_frames, (double)s->mid_anch / s->mid_frames, (double)s->mid_spr / s->mid_frames);
 }
 
 /* ---------------------------------------------------------------- method 2: objects and anchors (in the game and in fps60_test)
@@ -164,10 +188,17 @@ static void pstats_print(FILE *o, const PStats *s, const char *pre) {
  * particle) moves with its anchor: the record nearest its centre, within a quarter of its size + 1 PS1 pixel, among
  * the particle centres (CALL_PARTICLE's records not drawn as vertices; the same call also projects streaks, drawn as
  * lines). Any record would do by distance, but the ground's and the sprites' would carry text and menu pieces.
+ * Characters and their shadows (packets 0x96 and 0x9C, drawn around the float anchor of the actor's feet, which the
+ * game projects with 0x6641E0 and stores in the actor) move with that actor: the packet's anchor is its record, and the
+ * actor's record of the previous interval is the one storing to the same address (an actor walking changes its
+ * vertex value, so values and run order are no help; a camera pan moves every sprite by 15-30 pixels a frame).
+ * Their own checks, none of the objects': the same address, an actor that moved less than ACTOR_JUMP, the same
+ * H/OFX/OFY, in front of the near plane; else method 1's result.
  * Everything else keeps method 1's result. */
 typedef struct { u32 ret; int mat, n, m1, votes, ok, s0, s1, n1, posed, all; float A[9], b[3]; } GObj;   /* A, b: view N -> view P */
 typedef struct { u32 ret; short v[3]; int mat; } GKey;
 #define CALL_PARTICLE 0x6644BF   /* the particle system's RTPS: one point per particle */
+#define ACTOR_JUMP 192           /* world units an actor may move in a frame (a tile is 128); more: another actor in its slot */
 static GObj *g_obj; static GKey *g_key; static VIdx *g_ai; static u8 *g_rused;
 static int *g_oid, *g_pair, *g_run, g_nkey, g_cap_obj, g_cap_key, g_cap_oid, g_cap_pair, g_cap_run, g_cap_ai, g_cap_ru;
 static int cmp_key(const void *a, const void *b) {
@@ -305,6 +336,23 @@ static void prov_mid(const Gen *g, const u8 *kind, const int *rec, const Frame *
                b->R[0], b->R[1], b->R[2], a->R[0], a->R[1], a->R[2]);
     }
 #endif
+    if (g_aref_n == N->nv) {                                    /* sprites: moved by their actor, paired by its store address */
+        static int ac[1024]; int nac = 0;
+        for (i = 0; i < n1 && nac < 1024; i++) if (g[1].r[i].dst[0] && IS_ACTOR_CALL(g[1].r[i].ret)) ac[nac++] = i;
+        for (k = 0; k < N->np; k++) {
+            const Prim *q = &N->p[k]; const GRec *a, *b = 0; const GMat *ma, *mb; float mn[3], mp[3], m[3], dx, dy;
+            if (q->n < 1 || g_aref[q->v0] < 0) continue;
+            a = &g[0].r[g_aref[q->v0]];
+            for (j = 0; j < nac && !b; j++) if (g[1].r[ac[j]].ret == a->ret && g[1].r[ac[j]].dst[0] == a->dst[0]) b = &g[1].r[ac[j]];
+            if (!b || abs(a->v[0] - b->v[0]) > ACTOR_JUMP || abs(a->v[1] - b->v[1]) > ACTOR_JUMP || abs(a->v[2] - b->v[2]) > ACTOR_JUMP) continue;
+            ma = &g[0].m[a->mat]; mb = &g[1].m[b->mat];
+            if (ma->H != mb->H || ma->ofx != mb->ofx || ma->ofy != mb->ofy) continue;
+            gmac(ma, a->v, mn); gmac(mb, b->v, mp);
+            if (!mshift(ma, mn, mp, t, m, &dx, &dy)) continue;
+            for (i = 0; i < q->n; i++) { out[q->v0 + i] = N->v[q->v0 + i]; out[q->v0 + i].x += dx * N->sx; out[q->v0 + i].y += dy * N->sy; }
+            st->mid_spr++;
+        }
+    }
     memset(g_rused, 0, n0);                                     /* records drawn as vertices */
     for (i = 0; i < N->nv; i++) if ((kind[i] == L_ADDR || kind[i] == L_VALUE) && !(rec[i] >> 24)) g_rused[rec[i]] = 1;
     for (k = 0; k < N->np; k++) {
@@ -359,6 +407,7 @@ static void prov_mid(const Gen *g, const u8 *kind, const int *rec, const Frame *
         const Prim *q = &N->p[k];
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, cx, cy, lim, bd, mn[3], mp[3], m[3], dx, dy;
         int best = -1, un = 0;
+        if (g_aref_n == N->nv && g_aref[q->v0] >= 0) continue;           /* a character: its actor's (above) or method 1's */
         for (i = 0; i < q->n; i++) {
             const Vtx *v = &N->v[q->v0 + i];
             if (vclass(v) == C_3D) break;
@@ -491,7 +540,10 @@ static void __cdecl rec_packet(u32 p) {
     if (!g_prov) return;
     if (g_npk && vtx < g_pk[g_npk - 1].vtx) g_npk = 0;          /* a new DrawOTag */
     if (g_npk >= 1 << 17 || !grow((void **)&g_pk, &g_cap_pk, g_npk + 1, sizeof(GPkt))) return;
-    g_pk[g_npk].pkt = p; g_pk[g_npk].vtx = vtx; g_pk[g_npk++].lc = (u32)MEM(u8, p + 3) << 8 | MEM(u8, p + 7);
+    g_pk[g_npk].pkt = p; g_pk[g_npk].vtx = vtx; g_pk[g_npk].lc = (u32)MEM(u8, p + 3) << 8 | MEM(u8, p + 7);
+    g_pk[g_npk].ax = g_pk[g_npk].ay = 0;
+    if (MEM(u8, p + 7) == CODE_SPRITE_SHADOW || MEM(u8, p + 7) == CODE_SPRITE_BODY) { g_pk[g_npk].ax = MEM(float, p + 8); g_pk[g_npk].ay = MEM(float, p + 12); }
+    g_npk++;
 }
 static __declspec(naked) void h_otag(void) {
     __asm {
@@ -621,14 +673,22 @@ static u8 *prov_pack(u8 *buf, size_t *cap, size_t *len) {
 /* a packed dump back into generations, packets and the batch (pointers into buf); 0 if it is not one */
 typedef struct { Gen g[2]; GPkt *pk; int npk; u32 vbase, nv, cbase, nc; u8 *vtx, *cmd; } Prov;
 static int prov_unpack(u8 *buf, size_t len, Prov *pv) {
-    u32 *h = (u32 *)buf; u8 *o = buf + 40; int k;
-    if (len < 40 || h[0] != PRV_MAGIC) return 0;
+    static GPkt *old; static int cap_old;
+    u32 *h = (u32 *)buf; u8 *o = buf + 40; int k, v1;
+    if (len < 40 || (h[0] != PRV_MAGIC && h[0] != PRV_MAGIC1)) return 0;
+    v1 = h[0] == PRV_MAGIC1;
     memset(pv, 0, sizeof *pv);
     for (k = 0; k < 2; k++) {
         pv->g[k].nr = h[1 + 2 * k]; pv->g[k].nm = h[2 + 2 * k];
         pv->g[k].r = (GRec *)o; o += pv->g[k].nr * sizeof(GRec); pv->g[k].m = (GMat *)o; o += pv->g[k].nm * sizeof(GMat);
     }
-    pv->npk = h[5]; pv->pk = (GPkt *)o; o += pv->npk * sizeof(GPkt);
+    pv->npk = h[5];
+    if (v1) {                                                   /* 12-byte packets */
+        int i; const u32 *w = (const u32 *)o;
+        if (!grow((void **)&old, &cap_old, pv->npk + 1, sizeof(GPkt))) return 0;
+        for (i = 0; i < pv->npk; i++) { old[i].pkt = w[3 * i]; old[i].vtx = w[3 * i + 1]; old[i].lc = w[3 * i + 2]; old[i].ax = old[i].ay = 0; }
+        pv->pk = old; o += pv->npk * 12;
+    } else { pv->pk = (GPkt *)o; o += pv->npk * sizeof(GPkt); }
     pv->vbase = h[6]; pv->nv = h[7]; pv->vtx = o; o += pv->nv * 32; pv->cbase = h[8]; pv->nc = h[9]; pv->cmd = o; o += pv->nc;
     return o <= buf + len;
 }
