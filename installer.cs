@@ -13,8 +13,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("BOF4 Rekindled installer")]
 [assembly: System.Reflection.AssemblyProduct("BOF4 Rekindled")]
-[assembly: System.Reflection.AssemblyVersion(Installer.Version + ".0.0")]
-[assembly: System.Reflection.AssemblyFileVersion(Installer.Version + ".0.0")]
+[assembly: System.Reflection.AssemblyVersion(Installer.Version + ".0")]
+[assembly: System.Reflection.AssemblyFileVersion(Installer.Version + ".0")]
 
 class Variant { public string Path, Key, Src, Dst; public List<string> Ops = new List<string>(); }
 
