@@ -278,8 +278,6 @@ The loop analysis in `loops\` (only needed to regenerate `reverb\loops_table.h`)
 
 ## AI use
 
-## AI use
-
 This mod was developed with substantial assistance from an AI coding assistant (Claude Code / Claude).
 
 **What the AI did**
