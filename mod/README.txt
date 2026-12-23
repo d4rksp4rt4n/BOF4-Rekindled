@@ -1,4 +1,4 @@
-BOF4 Rekindled 1.3.5 (GOG; Steam experimental)
+BOF4 Rekindled 1.3.6 (GOG; Steam experimental)
 ============================================================
 
 Run BOF4_Rekindled.exe, check the game folder, switch on the options you want and press Apply.
@@ -113,8 +113,9 @@ BOF4.exe stays untouched: the installer adds dsound.dll, BOF4_Rekindled.mem and
 BOF4_Rekindled.ini instead. dsound.dll passes sound on to Windows' own dsound.dll and applies
 the chosen options' changes to the game in memory when it starts (result in BOF4_Rekindled.log).
 An exe patched by an earlier version of this mod is put back to the original by Apply.
-Steam version: experimental, not yet tested on a real Steam install. Its BOF4.exe is protected
+Steam version: experimental, tested only up to the intro movie. Its BOF4.exe is protected
 (encrypted); the same dsound.dll applies the changes when the game starts its sound.
+1.3 and 1.3.5 crashed at start on Steam; fixed in 1.3.6.
 (A version.dll from an earlier test build is removed by Apply and Restore.)
 Please report how it went (with that log) on the GitHub page.
 Other versions are refused: the installer recognises only the GOG and Steam files.
