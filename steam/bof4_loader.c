@@ -42,7 +42,7 @@ EXPORTS(STUB)                                             // p_DirectSoundCreate
 // ---------------------------------------------------------------- patch list
 typedef struct { BYTE *va; int n; BYTE *orig, *repl; } Site;   // n 0: feature byte, repl[0] OR-ed in
 static Site *sites;
-static int n_sites, n_ors;
+static int n_sites, n_ors, cap;                         // cap: kept with sites, the list loads twice on Steam
 static char dir[MAX_PATH], chosen[512];
 static DWORD t0;
 
@@ -113,7 +113,7 @@ static int load_list(void)
     char path[MAX_PATH], *text, *line, *next;
     HANDLE f, heap = GetProcessHeap();
     DWORD size, got;
-    int cap = 0, active = 1;                              // lines before any section: [always] (older lists)
+    int active = 1;                                       // lines before any section: [always] (older lists)
     n_sites = n_ors = 0;
     lstrcpyA(path, dir); lstrcatA(path, "BOF4_Rekindled.ini");
     GetPrivateProfileStringA("loader", "options", "", chosen, sizeof chosen, path);
